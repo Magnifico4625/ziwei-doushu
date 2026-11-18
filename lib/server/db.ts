@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Pool, type PoolClient, type QueryResultRow } from 'pg';
-import { normalizeEntitlementKey } from '../ziwei/chart-analyzer';
+import {
+  normalizeEntitlementKey,
+  stripYearSuffixFromKey,
+} from '../ziwei/chart-analyzer';
+import type { SupportedLang } from '../ziwei/i18n';
 import { getServerConfig } from './env';
 import type { EntitlementScope } from './access-token';
 
@@ -91,6 +95,21 @@ export type SaveSynastryInterpretationInput = Omit<
   questionHash?: string;
 };
 
+export interface StaticDatasetReportRecord {
+  cacheKey: string;
+  entitlementKey: string;
+  recordKey: string;
+  lang: SupportedLang;
+  brightnessSchool: string;
+  leapMonthPolicy: string;
+  version: string;
+  meta: Record<string, unknown>;
+  sections: Record<string, string>;
+  updatedAt: Date;
+}
+
+export type UpsertStaticDatasetReportInput = Omit<StaticDatasetReportRecord, 'updatedAt'>;
+
 export interface DatabaseAdapter {
   createPendingOrder(input: CreatePendingOrderInput): Promise<PaymentOrderRecord>;
   getOrder(orderId: string): Promise<PaymentOrderRecord | null>;
@@ -111,6 +130,12 @@ export interface DatabaseAdapter {
     questionHash?: string,
   ): Promise<CachedSynastry | null>;
   saveSynastryInterpretation(entry: SaveSynastryInterpretationInput): Promise<void>;
+  upsertStaticDatasetReport(record: UpsertStaticDatasetReportInput): Promise<void>;
+  getStaticDatasetReport(
+    cacheKey: string,
+    lang: SupportedLang,
+  ): Promise<StaticDatasetReportRecord | null>;
+  hasStaticDatasetReport(cacheKey: string, lang: SupportedLang): Promise<boolean>;
   checkHealth(): Promise<{ ok: boolean; mode: 'postgres' | 'memory' }>;
 }
 
@@ -146,6 +171,19 @@ interface SynastryInterpretationRow extends QueryResultRow {
   provider: string | null;
   model: string | null;
   created_at: Date | string;
+}
+
+interface StaticDatasetReportRow extends QueryResultRow {
+  cache_key: string;
+  entitlement_key: string;
+  record_key: string;
+  lang: string;
+  brightness_school: string;
+  leap_month_policy: string;
+  version: string;
+  meta: unknown;
+  sections: unknown;
+  updated_at: Date | string;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -288,6 +326,52 @@ function mapSynastryRow(row: SynastryInterpretationRow): CachedSynastry {
   };
 }
 
+function parseSectionsRecord(raw: unknown): Record<string, string> {
+  if (!isPlainRecord(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string') {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function cloneStaticReport(record: StaticDatasetReportRecord): StaticDatasetReportRecord {
+  return {
+    cacheKey: record.cacheKey,
+    entitlementKey: record.entitlementKey,
+    recordKey: record.recordKey,
+    lang: record.lang,
+    brightnessSchool: record.brightnessSchool,
+    leapMonthPolicy: record.leapMonthPolicy,
+    version: record.version,
+    meta: cloneMeta(record.meta) ?? {},
+    sections: { ...record.sections },
+    updatedAt: new Date(record.updatedAt.getTime()),
+  };
+}
+
+function normalizeStaticLang(lang: string): SupportedLang {
+  if (lang === 'zh' || lang === 'en' || lang === 'ru') return lang;
+  return 'ru';
+}
+
+function mapStaticReportRow(row: StaticDatasetReportRow): StaticDatasetReportRecord {
+  return {
+    cacheKey: row.cache_key,
+    entitlementKey: row.entitlement_key,
+    recordKey: row.record_key,
+    lang: normalizeStaticLang(row.lang),
+    brightnessSchool: row.brightness_school,
+    leapMonthPolicy: row.leap_month_policy,
+    version: row.version,
+    meta: isPlainRecord(row.meta) ? (cloneMeta(row.meta) ?? {}) : {},
+    sections: parseSectionsRecord(row.sections),
+    updatedAt: toDate(row.updated_at),
+  };
+}
+
 function generateOrderId(): string {
   return `ord_${randomUUID().replace(/-/g, '')}`;
 }
@@ -344,12 +428,14 @@ export class InMemoryDbStore {
   readonly orders = new Map<string, StoredOrder>();
   readonly chartInterpretations = new Map<string, CachedInterpretation>();
   readonly synastryInterpretations = new Map<string, CachedSynastry>();
+  readonly staticDatasetReports = new Map<string, StaticDatasetReportRecord>();
 
   reset(): void {
     this.webhookEvents.clear();
     this.orders.clear();
     this.chartInterpretations.clear();
     this.synastryInterpretations.clear();
+    this.staticDatasetReports.clear();
   }
 
   createPendingOrder(input: CreatePendingOrderInput): StoredOrder {
@@ -552,6 +638,39 @@ export class InMemoryDbStore {
       createdAt: new Date(),
     });
   }
+
+  upsertStaticDatasetReport(record: UpsertStaticDatasetReportInput): void {
+    const normalizedCacheKey = stripYearSuffixFromKey(record.cacheKey);
+    const key = `${normalizedCacheKey}\0${record.lang}`;
+    this.staticDatasetReports.set(key, {
+      cacheKey: normalizedCacheKey,
+      entitlementKey: normalizeEntitlementKey(record.entitlementKey || normalizedCacheKey),
+      recordKey: record.recordKey,
+      lang: record.lang,
+      brightnessSchool: record.brightnessSchool,
+      leapMonthPolicy: record.leapMonthPolicy,
+      version: record.version,
+      meta: cloneMeta(record.meta) ?? {},
+      sections: { ...record.sections },
+      updatedAt: new Date(),
+    });
+  }
+
+  getStaticDatasetReport(
+    cacheKey: string,
+    lang: SupportedLang,
+  ): StaticDatasetReportRecord | null {
+    const normalizedCacheKey = stripYearSuffixFromKey(cacheKey);
+    if (!normalizedCacheKey) return null;
+    const hit = this.staticDatasetReports.get(`${normalizedCacheKey}\0${lang}`);
+    return hit ? cloneStaticReport(hit) : null;
+  }
+
+  hasStaticDatasetReport(cacheKey: string, lang: SupportedLang): boolean {
+    const normalizedCacheKey = stripYearSuffixFromKey(cacheKey);
+    if (!normalizedCacheKey) return false;
+    return this.staticDatasetReports.has(`${normalizedCacheKey}\0${lang}`);
+  }
 }
 
 export class MemoryDatabaseAdapter implements DatabaseAdapter {
@@ -626,6 +745,24 @@ export class MemoryDatabaseAdapter implements DatabaseAdapter {
       throw new Error('synastry content must be a string');
     }
     this.store.saveSynastryInterpretation(entry);
+  }
+
+  async upsertStaticDatasetReport(record: UpsertStaticDatasetReportInput): Promise<void> {
+    if (!record.cacheKey.trim()) {
+      throw new Error('static report cacheKey must be non-empty');
+    }
+    this.store.upsertStaticDatasetReport(record);
+  }
+
+  async getStaticDatasetReport(
+    cacheKey: string,
+    lang: SupportedLang,
+  ): Promise<StaticDatasetReportRecord | null> {
+    return this.store.getStaticDatasetReport(cacheKey, lang);
+  }
+
+  async hasStaticDatasetReport(cacheKey: string, lang: SupportedLang): Promise<boolean> {
+    return this.store.hasStaticDatasetReport(cacheKey, lang);
   }
 
   async checkHealth(): Promise<{ ok: boolean; mode: 'postgres' | 'memory' }> {
@@ -942,6 +1079,77 @@ export class PostgresDatabaseAdapter implements DatabaseAdapter {
     );
   }
 
+  async upsertStaticDatasetReport(record: UpsertStaticDatasetReportInput): Promise<void> {
+    const normalizedCacheKey = stripYearSuffixFromKey(record.cacheKey);
+    if (!normalizedCacheKey) {
+      throw new Error('static report cacheKey must be non-empty');
+    }
+    const entitlementKey = normalizeEntitlementKey(record.entitlementKey || normalizedCacheKey);
+    const serializedMeta = JSON.stringify(cloneMeta(record.meta) ?? {});
+    const serializedSections = JSON.stringify(record.sections);
+
+    await this.pool.query(
+      `INSERT INTO static_dataset_reports (
+         cache_key, entitlement_key, record_key, lang,
+         brightness_school, leap_month_policy, version, meta, sections,
+         created_at, updated_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9::jsonb, NOW(), NOW())
+       ON CONFLICT (cache_key, lang) DO UPDATE SET
+         entitlement_key = EXCLUDED.entitlement_key,
+         record_key = EXCLUDED.record_key,
+         brightness_school = EXCLUDED.brightness_school,
+         leap_month_policy = EXCLUDED.leap_month_policy,
+         version = EXCLUDED.version,
+         meta = EXCLUDED.meta,
+         sections = EXCLUDED.sections,
+         updated_at = NOW()`,
+      [
+        normalizedCacheKey,
+        entitlementKey,
+        record.recordKey,
+        record.lang,
+        record.brightnessSchool,
+        record.leapMonthPolicy,
+        record.version,
+        serializedMeta,
+        serializedSections,
+      ],
+    );
+  }
+
+  async getStaticDatasetReport(
+    cacheKey: string,
+    lang: SupportedLang,
+  ): Promise<StaticDatasetReportRecord | null> {
+    const normalizedCacheKey = stripYearSuffixFromKey(cacheKey);
+    if (!normalizedCacheKey) return null;
+
+    const result = await this.pool.query<StaticDatasetReportRow>(
+      `SELECT cache_key, entitlement_key, record_key, lang,
+              brightness_school, leap_month_policy, version, meta, sections, updated_at
+       FROM static_dataset_reports
+       WHERE cache_key = $1 AND lang = $2
+       LIMIT 1`,
+      [normalizedCacheKey, lang],
+    );
+    return result.rows[0] ? mapStaticReportRow(result.rows[0]) : null;
+  }
+
+  async hasStaticDatasetReport(cacheKey: string, lang: SupportedLang): Promise<boolean> {
+    const normalizedCacheKey = stripYearSuffixFromKey(cacheKey);
+    if (!normalizedCacheKey) return false;
+
+    const result = await this.pool.query<{ ok: number }>(
+      `SELECT 1 AS ok
+       FROM static_dataset_reports
+       WHERE cache_key = $1 AND lang = $2
+       LIMIT 1`,
+      [normalizedCacheKey, lang],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
   async checkHealth(): Promise<{ ok: boolean; mode: 'postgres' | 'memory' }> {
     try {
       await this.pool.query('SELECT 1');
@@ -1082,6 +1290,26 @@ export async function saveSynastryInterpretation(
   entry: SaveSynastryInterpretationInput,
 ): Promise<void> {
   return getDatabaseAdapter().saveSynastryInterpretation(entry);
+}
+
+export async function upsertStaticDatasetReport(
+  record: UpsertStaticDatasetReportInput,
+): Promise<void> {
+  return getDatabaseAdapter().upsertStaticDatasetReport(record);
+}
+
+export async function getStaticDatasetReport(
+  cacheKey: string,
+  lang: SupportedLang = 'ru',
+): Promise<StaticDatasetReportRecord | null> {
+  return getDatabaseAdapter().getStaticDatasetReport(cacheKey, lang);
+}
+
+export async function hasStaticDatasetReport(
+  cacheKey: string,
+  lang: SupportedLang = 'ru',
+): Promise<boolean> {
+  return getDatabaseAdapter().hasStaticDatasetReport(cacheKey, lang);
 }
 
 export async function checkDbHealth(): Promise<{

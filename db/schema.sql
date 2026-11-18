@@ -52,3 +52,22 @@ CREATE TABLE IF NOT EXISTS synastry_interpretations (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   PRIMARY KEY (pair_key, question_hash)
 );
+
+CREATE TABLE IF NOT EXISTS static_dataset_reports (
+  id BIGSERIAL PRIMARY KEY,
+  cache_key TEXT NOT NULL,
+  entitlement_key TEXT NOT NULL,
+  record_key TEXT NOT NULL,
+  lang TEXT NOT NULL DEFAULT 'ru',
+  brightness_school TEXT NOT NULL DEFAULT 'XD2',
+  leap_month_policy TEXT NOT NULL DEFAULT 'split',
+  version TEXT NOT NULL,
+  meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sections JSONB NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (cache_key, lang)
+);
+
+CREATE INDEX IF NOT EXISTS idx_static_dataset_reports_entitlement
+  ON static_dataset_reports (entitlement_key, lang);
