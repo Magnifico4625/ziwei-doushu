@@ -1773,3 +1773,230 @@ export function composeAllAnnualForecasts(
   return ALL_FORECAST_YEARS.map((y) => composeAnnualYearForecast(chart, y, referenceYear));
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// ПОЛУГОДОВОЙ НАВИГАТОР (2026-H2 И 2027-H1 БЕСПЛАТНО; 2027-H2..2028-H2 ПО ДОСТУПУ)
+// ═════════════════════════════════════════════════════════════════════════════
+
+export type PeriodId = '2026-H2' | '2027-H1' | '2027-H2' | '2028-H1' | '2028-H2';
+
+export const FREE_PERIOD_IDS = ['2026-H2', '2027-H1'] as const satisfies readonly PeriodId[];
+export const LOCKED_PERIOD_IDS = ['2027-H2', '2028-H1', '2028-H2'] as const satisfies readonly PeriodId[];
+export const ALL_PERIOD_IDS = [
+  '2026-H2',
+  '2027-H1',
+  '2027-H2',
+  '2028-H1',
+  '2028-H2',
+] as const satisfies readonly PeriodId[];
+
+export interface PeriodForecast {
+  id: PeriodId;
+  year: number;
+  half: 1 | 2;
+  label: string;
+  shortLabel: string;
+  periodRange: string;
+  isFree: boolean;
+  tierLabel: string;
+  yearTitle: string;
+  ageInYear: number;
+  focusSphere: string;
+  focusSector: string;
+  focusStars: string;
+  headline: string;
+  overview: string;
+  triggers: AnnualTriggerItem[];
+  spheres: {
+    wealth: string;
+    career: string;
+    love: string;
+    warning: string;
+  };
+}
+
+export interface LockedPeriodTeaser {
+  id: PeriodId;
+  year: number;
+  half: 1 | 2;
+  label: string;
+  shortLabel: string;
+  periodRange: string;
+  isFree: false;
+  yearTitle: string;
+  ageInYear: number;
+  focusSphere: string;
+  focusSector: string;
+  headline: string;
+  teaser: string;
+}
+
+interface PeriodMeta {
+  year: number;
+  half: 1 | 2;
+  label: string;
+  shortLabel: string;
+  periodRange: string;
+  isFree: boolean;
+}
+
+const PERIOD_META: Record<PeriodId, PeriodMeta> = {
+  '2026-H2': {
+    year: 2026,
+    half: 2,
+    label: 'II полугодие 2026',
+    shortLabel: 'II пол. 2026',
+    periodRange: 'июль — декабрь 2026',
+    isFree: true,
+  },
+  '2027-H1': {
+    year: 2027,
+    half: 1,
+    label: 'I полугодие 2027',
+    shortLabel: 'I пол. 2027',
+    periodRange: 'январь — июнь 2027',
+    isFree: true,
+  },
+  '2027-H2': {
+    year: 2027,
+    half: 2,
+    label: 'II полугодие 2027',
+    shortLabel: 'II пол. 2027',
+    periodRange: 'июль — декабрь 2027',
+    isFree: false,
+  },
+  '2028-H1': {
+    year: 2028,
+    half: 1,
+    label: 'I полугодие 2028',
+    shortLabel: 'I пол. 2028',
+    periodRange: 'январь — июнь 2028',
+    isFree: false,
+  },
+  '2028-H2': {
+    year: 2028,
+    half: 2,
+    label: 'II полугодие 2028',
+    shortLabel: 'II пол. 2028',
+    periodRange: 'июль — декабрь 2028',
+    isFree: false,
+  },
+};
+
+/**
+ * Compose a personalized half-year forecast (`PeriodForecast`) on top of annual orbital dynamics.
+ */
+export function composePeriodForecast(
+  chart: ZiweiChart,
+  periodId: PeriodId,
+  referenceYear = 2026,
+): PeriodForecast {
+  const meta = PERIOD_META[periodId];
+  const annual = composeAnnualYearForecast(chart, meta.year, referenceYear);
+  const [lu, quan, ke, ji] = annual.triggers;
+  const ageText = formatAgeRu(annual.ageInYear);
+  const phaseNote =
+    meta.half === 1
+      ? `Первая половина ${meta.year} года (${meta.periodRange}, ${ageText}) задаёт стартовый курс в сфере «${annual.focusSphere}». Это время перестройки ориентиров, подготовки договорённостей и выбора опоры через поддержку (${ke?.starName ?? 'наставников'}).`
+      : `Вторая половина ${meta.year} года (${meta.periodRange}, ${ageText}) переводит сценарий в зрелую фазу отдачи в сфере «${annual.focusSphere}». Решения первого полугодия дают проверяемый результат, особенно в области «${lu?.targetSphere ?? annual.focusSphere}».`;
+
+  const headline = stripAnyCjk(
+    `${meta.label}: фокус на «${annual.focusSphere}» (${annual.focusStars})`,
+  );
+  const overview = stripAnyCjk(`${phaseNote} ${annual.overview}`);
+
+  const wealth = stripAnyCjk(
+    meta.half === 1
+      ? `В первом полугодии ${meta.year} важно заложить ясные финансовые правила и не распыляться. ${annual.spheres.wealth}`
+      : `Во втором полугодии ${meta.year} деньги приходят через закрепление договорённостей и дисциплину. ${annual.spheres.wealth}`,
+  );
+
+  const career = stripAnyCjk(
+    meta.half === 1
+      ? `Первая половина года благоприятна для пересмотра роли, подготовки проектов и опоры на экспертов (${ke?.targetSphere ?? 'окружение'}). ${annual.spheres.career}`
+      : `Во второй половине года ключевое преимущество даёт решительность в секторе «${quan?.targetSphere ?? 'Карьеры'}». ${annual.spheres.career}`,
+  );
+
+  const love = stripAnyCjk(
+    meta.half === 1
+      ? `С января по июнь настраивайте ритм близости и проговаривайте ожидания без ультиматумов. ${annual.spheres.love}`
+      : `С июля по декабрь отношения проверяются практикой и общими планами: цените спокойную честность. ${annual.spheres.love}`,
+  );
+
+  const warning = stripAnyCjk(
+    meta.half === 1
+      ? `В начале цикла ${meta.year} не форсируйте решения в зоне «${ji?.targetSphere ?? annual.focusSphere}». ${annual.spheres.warning}`
+      : `Во второй половине ${meta.year} держите резерв времени и проверяйте условия в зоне «${ji?.targetSphere ?? annual.focusSphere}». ${annual.spheres.warning}`,
+  );
+
+  return {
+    id: periodId,
+    year: meta.year,
+    half: meta.half,
+    label: meta.label,
+    shortLabel: meta.shortLabel,
+    periodRange: meta.periodRange,
+    isFree: meta.isFree,
+    tierLabel: meta.isFree ? 'Открытое полугодие' : 'Полный разбор',
+    yearTitle: annual.yearTitle,
+    ageInYear: annual.ageInYear,
+    focusSphere: annual.focusSphere,
+    focusSector: annual.focusSector,
+    focusStars: annual.focusStars,
+    headline,
+    overview,
+    triggers: annual.triggers,
+    spheres: {
+      wealth,
+      career,
+      love,
+      warning,
+    },
+  };
+}
+
+/**
+ * Return free half-year forecasts (`2026-H2`, `2027-H1`) and non-leaking locked teasers (`2027-H2`..`2028-H2`).
+ */
+export function composeFreeAndLockedPeriodForecasts(
+  chart: ZiweiChart,
+  referenceYear = 2026,
+): {
+  freePeriodForecasts: PeriodForecast[];
+  lockedPeriodTeasers: LockedPeriodTeaser[];
+} {
+  const freePeriodForecasts = FREE_PERIOD_IDS.map((id) =>
+    composePeriodForecast(chart, id, referenceYear),
+  );
+  const lockedPeriodTeasers = LOCKED_PERIOD_IDS.map((id): LockedPeriodTeaser => {
+    const full = composePeriodForecast(chart, id, referenceYear);
+    return {
+      id: full.id,
+      year: full.year,
+      half: full.half,
+      label: full.label,
+      shortLabel: full.shortLabel,
+      periodRange: full.periodRange,
+      isFree: false,
+      yearTitle: full.yearTitle,
+      ageInYear: full.ageInYear,
+      focusSphere: full.focusSphere,
+      focusSector: full.focusSector,
+      headline: full.headline,
+      teaser: stripAnyCjk(
+        `В ${full.label} (${full.periodRange}, ${formatAgeRu(full.ageInYear)}) ключевые события затронут сферу «${full.focusSphere}» (${full.focusSector}). Детальный разбор доходов, карьеры, отношений и точки внимания доступен в полном разборе.`,
+      ),
+    };
+  });
+  return { freePeriodForecasts, lockedPeriodTeasers };
+}
+
+/**
+ * Return all 5 half-year forecasts (`2026-H2`..`2028-H2`) for unlocked reports.
+ */
+export function composeAllPeriodForecasts(
+  chart: ZiweiChart,
+  referenceYear = 2026,
+): PeriodForecast[] {
+  return ALL_PERIOD_IDS.map((id) => composePeriodForecast(chart, id, referenceYear));
+}
+

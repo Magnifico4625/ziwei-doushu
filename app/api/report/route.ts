@@ -30,9 +30,11 @@ import {
 } from '@/lib/ziwei/chart-analyzer';
 import {
   composeAllAnnualForecasts,
+  composeAllPeriodForecasts,
   ensureStaticDatasetReport,
   parseCanonicalNatalCacheKey,
   type AnnualYearForecast,
+  type PeriodForecast,
 } from '@/lib/ziwei/report-composer';
 import type { ZiweiChart } from '@/lib/ziwei/types';
 
@@ -201,6 +203,7 @@ async function handleReportRequest(
   }
 
   let annualForecasts: AnnualYearForecast[] | undefined;
+  let periodForecasts: PeriodForecast[] | undefined;
   let forecastChart = resolvedChart;
   if (!forecastChart) {
     const parsedKey = parseCanonicalNatalCacheKey(cacheKey);
@@ -214,6 +217,7 @@ async function handleReportRequest(
   }
   if (forecastChart) {
     annualForecasts = composeAllAnnualForecasts(forecastChart, 2026);
+    periodForecasts = composeAllPeriodForecasts(forecastChart, 2026);
   }
 
   return withCors(
@@ -231,6 +235,7 @@ async function handleReportRequest(
         meta: report.meta,
         sections: report.sections,
         ...(annualForecasts ? { annualForecasts } : {}),
+        ...(periodForecasts ? { periodForecasts } : {}),
       },
       { status: 200, headers: NO_STORE_HEADERS },
     ),
