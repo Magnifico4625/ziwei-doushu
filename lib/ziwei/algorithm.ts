@@ -153,6 +153,19 @@ export function generateDatasetChart(
   });
 }
 
+function computeCalendarAge(
+  birthYear: number,
+  birthMonth: number,
+  birthDay: number,
+  refDate: Date,
+): number {
+  const refYear = refDate.getFullYear();
+  const refMonth = refDate.getMonth() + 1;
+  const refDay = refDate.getDate();
+  const beforeBirthday = refMonth < birthMonth || (refMonth === birthMonth && refDay < birthDay);
+  return Math.max(0, refYear - birthYear - (beforeBirthday ? 1 : 0));
+}
+
 function resolveHoroscopeReferenceDate(opts?: GenerateChartOptions): Date | undefined {
   if (opts?.referenceDate !== undefined) {
     if (opts.referenceDate instanceof Date) {
@@ -680,6 +693,9 @@ export function generateChart(
   // ★ 用 iztro horoscope.age.nominalAge（中国虚岁口径，与 daXianAge 范围一致）
   // 旧实现 `currentYear - year` 是年份差（少 1），导致大限边界年份错位 → 用户感觉
   // "大限没走对，似乎还在走上一个大限"。统一用 iztro 自身口径修复。
+  const effectiveRefDate = refDate ?? new Date();
+  const realAge = computeCalendarAge(year, month, day, effectiveRefDate);
+
   let currentAge: number;
   try {
     const horo = (astrolabe as unknown as { horoscope: (dt?: Date) => { age: { nominalAge: number } } }).horoscope(refDate);
@@ -742,6 +758,19 @@ export function generateChart(
   // ── 农历信息（含节气四柱）──
   const lunarInfo = getLunarInfo(year, month, day, hour, leapMode);
 
+  palaces.forEach((p) => {
+    if (p.daXianAge) {
+      p.daXianYears = [
+        lunarInfo.lunarYear + p.daXianAge[0] - 1,
+        lunarInfo.lunarYear + p.daXianAge[1] - 1,
+      ];
+    }
+  });
+  daXians.forEach((dx) => {
+    dx.startYear = lunarInfo.lunarYear + dx.startAge - 1;
+    dx.endYear = lunarInfo.lunarYear + dx.endAge - 1;
+  });
+
   // ★ 2026-08-14 金标准盘核对：截空/副截阴干对调 + 年支大耗 + 旬空成对副旬
   applySchoolJiekong(palaces, lunarInfo.yearStem, brightnessSchool);
   applySchoolDahao(palaces, lunarInfo.yearBranch, brightnessSchool);
@@ -763,6 +792,7 @@ export function generateChart(
     palaces,
     daXians,
     currentAge,
+    realAge,
     currentDaXianIndex,
     brightnessSchool,
     leapMonthPolicy: leapMode,

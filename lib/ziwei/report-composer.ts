@@ -1595,6 +1595,19 @@ function describeTriggerHit(
 }
 
 /**
+ * Format Russian age noun inflection (`40 лет`, `41 год`, `42 года`).
+ */
+export function formatAgeRu(age: number): string {
+  const n = Math.max(0, Math.trunc(age));
+  const mod100 = n % 100;
+  const mod10 = n % 10;
+  if (mod100 >= 11 && mod100 <= 14) return `${n} лет`;
+  if (mod10 === 1) return `${n} год`;
+  if (mod10 >= 2 && mod10 <= 4) return `${n} года`;
+  return `${n} лет`;
+}
+
+/**
  * Compose a personalized annual event forecast (LiuNian) for a specific calendar year.
  */
 export function composeAnnualYearForecast(
@@ -1605,7 +1618,7 @@ export function composeAnnualYearForecast(
   const yearBranch = getYearBranchIndex(year);
   const { tier, tierLabel } = classifyYearTier(year, referenceYear);
   const yearTitle = formatYearAnimalTitle(year);
-  const ageInYear = Math.max(1, chart.currentAge + (year - referenceYear));
+  const ageInYear = Math.max(0, year - chart.birthInfo.year);
 
   const yearPalace = getPalaceByBranchOrFallback(chart, yearBranch);
   const focusOffset = palaceOffsetOf(chart, yearPalace.branch);
@@ -1633,12 +1646,13 @@ export function composeAnnualYearForecast(
   const triggerKe = describeTriggerHit('ke', '✦ Поддержка и имя', lnSiHua['科'], chart, tier);
   const triggerJi = describeTriggerHit('ji', '! Узел риска', lnSiHua['忌'], chart, tier);
 
+  const ageText = formatAgeRu(ageInYear);
   const timeLead =
     tier === 'past'
-      ? `Оглянитесь на ${year} год (${ageInYear} лет): главный сценарий года разворачивался`
+      ? `Оглянитесь на ${year} год (${ageText}): главный сценарий года разворачивался`
       : tier === 'current'
-        ? `В ${year} году (${ageInYear} лет) ваш главный жизненный фокус сосредоточен`
-        : `В ${year} году (${ageInYear} лет) главная сцена событий смещается`;
+        ? `В ${year} году (${ageText}) ваш главный жизненный фокус сосредоточен`
+        : `В ${year} году (${ageText}) главная сцена событий смещается`;
 
   const starFlavor = focusStarsDesc.leadStar && MAJOR_PROFILES[focusStarsDesc.leadStar.name]
     ? ` Главный тон задаёт архетип **${MAJOR_PROFILES[focusStarsDesc.leadStar.name].name}**: ${MAJOR_PROFILES[focusStarsDesc.leadStar.name].domains[
@@ -1742,7 +1756,7 @@ export function composeFreeAndLockedAnnualForecasts(
       focusSector: full.focusSector,
       headline: full.headline,
       teaser: stripAnyCjk(
-        `В ${full.year} году (${full.ageInYear} лет) ключевые события затронут сферу «${full.focusSphere}» (${full.focusSector}). Детальный разбор доходов, карьеры, союзов и главный риск года доступны после открытия полного отчёта.`,
+        `В ${full.year} году (${formatAgeRu(full.ageInYear)}) ключевые события затронут сферу «${full.focusSphere}» (${full.focusSector}). Детальный разбор доходов, карьеры, союзов и главный риск года доступны после открытия полного отчёта.`,
       ),
     };
   });
