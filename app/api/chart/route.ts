@@ -246,9 +246,12 @@ export async function POST(req: Request): Promise<Response> {
     ? await hasStaticDatasetReport(cacheKey, lang)
     : true;
   const teasers = generateChartTeasers(chart, summary, patterns, lang);
+  const forecastRefYear =
+    refYearParsed.value ??
+    (refDateParsed.value ? Number(refDateParsed.value.slice(0, 4)) : 2026);
   const { freeAnnualForecasts, lockedAnnualTeasers } = composeFreeAndLockedAnnualForecasts(
     chart,
-    refYearParsed.value ?? 2026,
+    forecastRefYear,
   );
   const localizedSummary = translateChartSummary(chart, summary, patterns, lang);
   const localizedCity = resolveLocalizedCityDisplay(chart, lang);

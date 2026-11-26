@@ -148,6 +148,18 @@ async function main(): Promise<void> {
     assert.equal(chart2026.daXians[chart2026.currentDaXianIndex]?.palaceName, '子女');
     assert.equal(chart2031.currentAge, 43);
     assert.equal(chart2031.daXians[chart2031.currentDaXianIndex]?.palaceName, '财帛');
+
+    // Exact calendar age (realAge) vs nominal age for 1985-12-16 female
+    const birthDec = { year: 1985, month: 12, day: 16, hour: 0, gender: 'female' as const };
+    const beforeBday = generateDatasetChart(birthDec, { referenceDate: '2026-11-25' });
+    assert.equal(beforeBday.realAge, 40);
+    assert.equal(beforeBday.currentAge, 42);
+    const activeDx = beforeBday.daXians[beforeBday.currentDaXianIndex];
+    assert.equal(activeDx?.startYear, 2020);
+    assert.equal(activeDx?.endYear, 2029);
+
+    const onBday = generateDatasetChart(birthDec, { referenceDate: '2026-12-16' });
+    assert.equal(onBday.realAge, 41);
   }
 
   // ── 3) Calibration across all 3 pilot 1990 charts & leap-month policy ─────

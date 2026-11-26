@@ -81,6 +81,7 @@ export interface Palace {
   name: string;        // 宫名
   stars: Star[];
   daXianAge?: [number, number];   // 大限年龄段
+  daXianYears?: [number, number]; // 大限公历对应年份范围
   isCurrentDaXian?: boolean;
   isMingGong?: boolean;
   isShenGong?: boolean;
@@ -110,6 +111,8 @@ export interface DaXianSiHua {
 export interface DaXian {
   startAge: number;
   endAge: number;
+  startYear?: number;
+  endYear?: number;
   palaceBranch: number;
   palaceName: string;
   stemIndex?: number;    // 大限宫的天干索引（用于大限四化）
@@ -128,6 +131,7 @@ export interface ZiweiChart {
   palaces: Palace[];         // 12宫，按地支0-11排序
   daXians: DaXian[];
   currentAge: number;
+  realAge?: number;
   currentDaXianIndex: number;
   /** 实际排盘采用的亮度流派 */
   brightnessSchool?: 'QS' | 'XD1' | 'ZZ' | 'XD2';
