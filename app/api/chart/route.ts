@@ -46,7 +46,10 @@ import {
   generateChartTeasers,
   generateSynastryTeasers,
 } from '@/lib/ziwei/paywall-teasers';
-import { composeFreeAndLockedAnnualForecasts } from '@/lib/ziwei/report-composer';
+import {
+  composeFreeAndLockedAnnualForecasts,
+  composeFreeAndLockedPeriodForecasts,
+} from '@/lib/ziwei/report-composer';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -253,6 +256,10 @@ export async function POST(req: Request): Promise<Response> {
     chart,
     forecastRefYear,
   );
+  const { freePeriodForecasts, lockedPeriodTeasers } = composeFreeAndLockedPeriodForecasts(
+    chart,
+    forecastRefYear,
+  );
   const localizedSummary = translateChartSummary(chart, summary, patterns, lang);
   const localizedCity = resolveLocalizedCityDisplay(chart, lang);
   if (localizedCity) {
@@ -277,6 +284,8 @@ export async function POST(req: Request): Promise<Response> {
         teasers,
         freeAnnualForecasts,
         lockedAnnualTeasers,
+        freePeriodForecasts,
+        lockedPeriodTeasers,
         localizedSummary,
         localizedPatterns: localizedSummary.patterns,
         hasCachedInterpretation: cached,

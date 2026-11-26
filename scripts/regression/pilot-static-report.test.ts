@@ -24,6 +24,8 @@ import { getChartCacheKey, getChartEntitlementKey } from '../../lib/ziwei/chart-
 import type {
   AnnualYearForecast,
   LockedAnnualYearTeaser,
+  LockedPeriodTeaser,
+  PeriodForecast,
 } from '../../lib/ziwei/report-composer';
 
 const REQUIRED_SECTIONS = [
@@ -166,11 +168,20 @@ async function main(): Promise<void> {
       recordKey: string;
       sections: Record<string, string>;
       annualForecasts: AnnualYearForecast[];
+      periodForecasts: PeriodForecast[];
     };
     assert.equal(pilotReportJson.version, 'v4.0-13d-editorial-pilot-1');
     assert.equal(pilotReportJson.sections.overview, 'Эталонный обзор');
     assert.deepEqual(pilotReportJson.annualForecasts.map((f) => f.year), [2024, 2025, 2026, 2027, 2028]);
     assert.equal(JSON.stringify(pilotReportJson.annualForecasts).match(CJK_RE), null);
+    assert.deepEqual(pilotReportJson.periodForecasts.map((p) => p.id), [
+      '2026-H2',
+      '2027-H1',
+      '2027-H2',
+      '2028-H1',
+      '2028-H2',
+    ]);
+    assert.equal(JSON.stringify(pilotReportJson.periodForecasts).match(CJK_RE), null);
 
     // 2) Arbitrary dates across 1955..2003 generate zero-CJK 13-chapter reports on demand
     for (const birth of arbitraryBirths) {
@@ -191,6 +202,8 @@ async function main(): Promise<void> {
         sections?: unknown;
         freeAnnualForecasts: AnnualYearForecast[];
         lockedAnnualTeasers: Array<LockedAnnualYearTeaser & { spheres?: unknown }>;
+        freePeriodForecasts: PeriodForecast[];
+        lockedPeriodTeasers: Array<LockedPeriodTeaser & { spheres?: unknown }>;
       };
       assert.equal(arbChartJson.hasStaticReport, true);
       assert.equal(arbChartJson.sections, undefined);
@@ -204,6 +217,19 @@ async function main(): Promise<void> {
       }
       for (const lockedYr of arbChartJson.lockedAnnualTeasers) {
         assert.equal(lockedYr.spheres, undefined);
+      }
+
+      assert.deepEqual(arbChartJson.freePeriodForecasts.map((p) => p.id), ['2026-H2', '2027-H1']);
+      assert.deepEqual(arbChartJson.lockedPeriodTeasers.map((t) => t.id), ['2027-H2', '2028-H1', '2028-H2']);
+      assert.equal(JSON.stringify(arbChartJson.freePeriodForecasts).match(CJK_RE), null);
+      assert.equal(JSON.stringify(arbChartJson.lockedPeriodTeasers).match(CJK_RE), null);
+      for (const freePeriod of arbChartJson.freePeriodForecasts) {
+        assert.equal(freePeriod.triggers.length, 4);
+        assert.ok(freePeriod.spheres.wealth.length > 30);
+        assert.ok(freePeriod.spheres.warning.length > 30);
+      }
+      for (const lockedPeriod of arbChartJson.lockedPeriodTeasers) {
+        assert.equal(lockedPeriod.spheres, undefined);
       }
 
       // Strictly locked without token (402)
@@ -239,6 +265,7 @@ async function main(): Promise<void> {
         version: string;
         sections: Record<string, string>;
         annualForecasts: AnnualYearForecast[];
+        periodForecasts: PeriodForecast[];
       };
       assert.equal(postReportJson.version, 'v4.0-13d-composed-ru');
       assert.equal(Object.keys(postReportJson.sections).length, 13);
@@ -247,6 +274,18 @@ async function main(): Promise<void> {
       for (const fy of postReportJson.annualForecasts) {
         assert.equal(fy.triggers.length, 4);
         assert.ok(fy.spheres.career.length > 30);
+      }
+      assert.deepEqual(postReportJson.periodForecasts.map((p) => p.id), [
+        '2026-H2',
+        '2027-H1',
+        '2027-H2',
+        '2028-H1',
+        '2028-H2',
+      ]);
+      assert.equal(JSON.stringify(postReportJson.periodForecasts).match(CJK_RE), null);
+      for (const fp of postReportJson.periodForecasts) {
+        assert.equal(fp.triggers.length, 4);
+        assert.ok(fp.spheres.career.length > 30);
       }
 
       for (const secKey of REQUIRED_SECTIONS) {
