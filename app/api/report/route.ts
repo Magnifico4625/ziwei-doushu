@@ -185,7 +185,13 @@ async function handleReportRequest(
     }
   }
 
-  const report = await ensureStaticDatasetReport(cacheKey, lang, resolvedChart);
+  const forecastAnchor = resolveForecastAnchor(refDateParsed.value, refYearParsed.value);
+  const report = await ensureStaticDatasetReport(
+    cacheKey,
+    lang,
+    resolvedChart,
+    forecastAnchor.year,
+  );
   if (!report) {
     return withCors(
       req,
@@ -203,7 +209,6 @@ async function handleReportRequest(
     );
   }
 
-  const forecastAnchor = resolveForecastAnchor(refDateParsed.value, refYearParsed.value);
   let annualForecasts: AnnualYearForecast[] | undefined;
   let periodForecasts: PeriodForecast[] | undefined;
   let forecastChart = resolvedChart;

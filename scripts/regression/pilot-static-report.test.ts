@@ -21,11 +21,12 @@ import { resetServerConfigForTests } from '../../lib/server/env';
 import { resetMemoryRateLimiterForTests } from '../../lib/server/rate-limit';
 import { generateDatasetChart } from '../../lib/ziwei/algorithm';
 import { getChartCacheKey, getChartEntitlementKey } from '../../lib/ziwei/chart-analyzer';
-import type {
-  AnnualYearForecast,
-  LockedAnnualYearTeaser,
-  LockedPeriodTeaser,
-  PeriodForecast,
+import {
+  composeEditorialDatasetReport,
+  type AnnualYearForecast,
+  type LockedAnnualYearTeaser,
+  type LockedPeriodTeaser,
+  type PeriodForecast,
 } from '../../lib/ziwei/report-composer';
 
 const REQUIRED_SECTIONS = [
@@ -464,6 +465,33 @@ async function main(): Promise<void> {
         ...rc.expectedLocked,
       ]);
     }
+
+    // 2c) Editorial Engine v2 checks: no 2026 hardcode when referenceYear=2028,
+    //     non-duplicated DaXian active note, varied per-sphere mottos, patterns & zero CJK
+    const v2Birth = { year: 1985, month: 12, day: 16, hour: 0, gender: 'female' as const };
+    const v2Chart2028 = generateDatasetChart(v2Birth, { referenceYear: 2028 });
+    const v2Report = composeEditorialDatasetReport(v2Chart2028, {
+      lang: 'ru',
+      referenceYear: 2028,
+    });
+    assert.equal(v2Report.version, 'v4.0-13d-composed-ru');
+    assert.equal(JSON.stringify(v2Report.sections).includes('2026'), false, 'Dynamic editorial report must not hardcode 2026 for referenceYear=2028');
+    assert.equal(JSON.stringify(v2Report.sections).match(CJK_RE), null);
+    assert.ok(v2Report.sections.overview.includes('**Особый почерк карты'), 'Expected classical patterns block in overview');
+
+    const domainKeys = REQUIRED_SECTIONS.filter((k) => k !== 'overview');
+    const activeDxHits = domainKeys.filter((k) => v2Report.sections[k].includes('ориентир на **2028 год**'));
+    assert.ok(activeDxHits.length <= 1, `Expected active DaXian note in at most 1 chapter, got ${activeDxHits.length}`);
+
+    const mottos = new Set<string>();
+    for (const dk of domainKeys) {
+      const m = /\*\*Суть в одной фразе\.\*\* ([^\n]+)/.exec(v2Report.sections[dk]);
+      assert.ok(m?.[1], `Missing motto in ${dk}`);
+      mottos.add(m[1].trim());
+      assert.ok(v2Report.sections[dk].includes('**Что усиливает вас здесь:**'), `Expected personalized advice in ${dk}`);
+    }
+    assert.ok(mottos.size > 6, `Expected >6 distinct sphere mottos across 12 chapters, got ${mottos.size}`);
+    assert.equal(/онкологи|угроза смерти/i.test(v2Report.sections.health), false);
 
     // 3) Strict seeded-only mode still blocks unseeded dates cleanly (hasStaticReport: false -> 404)
     process.env.PILOT_STRICT_SEEDED_ONLY = 'true';
