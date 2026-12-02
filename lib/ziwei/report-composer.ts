@@ -34,6 +34,24 @@ import {
 } from './school-config';
 import type { BrightnessSchool } from './school-data';
 import { getLiuNianSiHua, getLiuYueSiHua, getYearBranchIndex, getYearStemIndex } from './sihua';
+import { detectPatterns, type Pattern } from './patterns';
+import { translatePattern } from './i18n';
+import {
+  classifyStarBrightness,
+  STAR_BRIGHTNESS_NUANCES,
+  type BrightnessTier,
+} from './editorial/brightness-ru';
+import {
+  SIHUA_DOMAIN_ADVICE,
+  STAR_ACTION_PROFILES,
+} from './editorial/star-advice-ru';
+import {
+  ACTIVE_DAXIAN_CALLOUTS,
+  EMPTY_PALACE_TRANSITIONS,
+  OVERVIEW_BALANCE_INTROS,
+  SAN_FANG_SYNERGY_INTROS,
+  pickDeterministicVariant,
+} from './editorial/variants-ru';
 import type { BirthInfo, Palace, SiHua, Star, StarBrightness, ZiweiChart } from './types';
 
 export type ReportSectionKey =
@@ -787,125 +805,189 @@ function collectAuxNotes(palace: Palace): { lucky: string[]; sha: string[] } {
   return { lucky, sha };
 }
 
-function buildDomainAdvice(
-  chapter: DomainChapterKey,
-  borrowed: boolean,
-  hasSha: boolean,
-  hasLuOrKe: boolean,
-): string[] {
-  const bullets: Record<DomainChapterKey, [string, string, string]> = {
-    personality: [
-      'Опирайтесь на свои сильные качества осознанно: заранее отделяйте то, что даёт устойчивость, от привычных реакций под стрессом.',
-      'В поворотных точках проверяйте решение двумя критериями: сохраняет ли оно ваш базовый ресурс и даёт ли шаг вперёд в горизонте года.',
-      hasSha
-        ? 'При всплеске напряжения берите паузу в 24 часа перед резкими словами или сменой курса.'
-        : 'Фиксируйте личные правила и сроки на ключевые цели, чтобы не откладывать старт.',
-    ],
-    love: [
-      'Проговаривайте ожидания о быте, бюджете и личном пространстве открыто, не дожидаясь скрытого напряжения.',
-      borrowed
-        ? 'Так как сектор работает по зеркальному принципу, атмосфера в паре сильно зависит от общего ритма дел и взаимного уважения.'
-        : 'Выделяйте регулярное время для спокойного диалога вдвоём вне рабочих и бытовых задач.',
-      hasSha
-        ? 'В острых спорах не переходите к ультиматумам — лучше перенести трудный разговор на спокойный вечер.'
-        : 'Поддерживайте живой интерес друг к другу общими планами, поездками и маленькими ритуалами.',
-    ],
-    career: [
-      'Выбирайте профессиональную площадку и формат работы, где ваши ведущие качества востребованы системно.',
-      hasLuOrKe
-        ? 'Опирайтесь на репутацию, качество и живые профессиональные связи — именно они быстрее всего открывают следующий уровень.'
-        : 'Регулярно пересматривайте результаты года в цифрах и обсуждайте расширение полномочий.',
-      hasSha
-        ? 'Любые важные договорённости и зоны ответственности фиксируйте письменно на старте.'
-        : 'Инвестируйте время в ключевую экспертизу, за которую к вам приходят напрямую.',
-    ],
-    wealth: [
-      'Разделяйте базовый резерв, повседневный бюджет и сумму на развитие с понятным ограничением риска.',
-      borrowed
-        ? 'Поскольку финансовый сектор опирается на противоположную сферу внутреннего тонуса, не принимайте денежных решений на усталости.'
-        : 'Развивайте основной источник дохода, прежде чем усложнять портфель второстепенными ставками.',
-      hasSha
-        ? 'Крупные покупки, займы и сомнительные предложения пропускайте через спокойную проверку цифр и второе мнение.'
-        : 'Настройте регулярную норму накопления, не зависящую от ежемесячных эмоций.',
-    ],
-    health: [
-      'Главная опора устойчивого самочувствия — стабильный режим сна, регулярная разгрузка нервной системы и умеренность в нагрузке.',
-      'Поддерживайте ритмичную физическую активность без крайностей: прогулки, плавание или лёгкая зарядка 3 раза в неделю.',
-      'Проходите плановую профилактику раз в год и ориентируйтесь на рекомендации врача; звёздная карта описывает лишь культурный темперамент нагрузки, а не диагноз.',
-    ],
-    family: [
-      'При любых совместных финансовых или рабочих делах с близкими фиксируйте доли и правила заранее на бумаге.',
-      hasSha
-        ? 'Уважайте границы друг друга и не смешивайте родственную помощь с постоянной ответственностью за чужой выбор.'
-        : 'Поддерживайте ровный, предсказуемый контакт без негласных ожиданий.',
-      'Чётко разделяйте, где дружеский совет, а где личное решение каждого.',
-    ],
-    children: [
-      'Сочетайте тёплое принятие с поощрением самостоятельных шагов, не делая за ребёнка то, с чем он справится сам.',
-      'Направляйте природную энергию в кружки и проекты с понятным результатом через регулярную практику.',
-      hasSha
-        ? 'В сложных воспитательных вопросах выбирайте спокойный разговор вместо давления.'
-        : 'Поддерживайте общие семейные интересы и доверительный тон.',
-    ],
-    move: [
-      'Рассматривайте поездки, командировки и новые рынки как естественное пространство роста карты.',
-      hasSha
-        ? 'В дороге, переговорах и новых местах внимательно проверяйте детали маршрутов, счетов и договоров.'
-        : 'Планируйте перемены заранее, опираясь на проверенные контакты на новом месте.',
-      'Фиксируйте новые знакомства в общих задачах — так внешние связи приносят практическую пользу.',
-    ],
-    friends: [
-      'Ставьте качество и надёжность узкого круга выше числа поверхностных знакомств.',
-      hasSha
-        ? 'В коллективных делах чётко разделяйте зоны ответственности и не поручайте критические участки без проверки.'
-        : 'Цените взаимность в общении: умейте не только помогать, но и принимать поддержку команды.',
-      'Сверяйте реальные интересы и поступки партнёров до начала долгой совместной работы.',
-    ],
-    home: [
-      'Подходите к жилью и недвижимости как к поэтапному проекту с чётким запасом бюджета.',
-      hasSha
-        ? 'Любые сделки, договоры аренды и права собственности проверяйте особенно внимательно до подписания.'
-        : 'Поддерживайте в доме порядок и спокойную атмосферу, которая помогает восстанавливать силы.',
-      'Не перегружайте быт лишними ремонтами и обязательствами без финансового запаса.',
-    ],
-    spirit: [
-      'Планируйте полноценный отдых так же обязательно, как рабочие задачи — ресурс ума требует тишины.',
-      borrowed
-        ? 'Внутреннее состояние напрямую связано с вашим финансовым и деловым ритмом: порядок в делах успокаивает и душу.'
-        : 'Найдите личный источник переключения вне работы: природа, чтение, музыка или творчество.',
-      hasSha
-        ? 'Не оставайтесь наедине с навязчивыми тревогами — переключайте внимание в конкретные посильные действия.'
-        : 'Укрепляйте привычки, которые возвращают вкус к жизни без лишней суеты.',
-    ],
-    parents: [
-      'Сохраняйте уважительный контакт со старшими при ясном ощущении собственной взрослой самостоятельности.',
-      'Ценный практический опыт семьи и наставников адаптируйте под современные задачи без слепого спора.',
-      hasSha
-        ? 'При расхождении взглядов держите ровный, спокойный тон и не втягивайтесь в затяжные споры правоты.'
-        : 'Находите регулярные поводы для спокойного семейного внимания и благодарности.',
-    ],
-  };
-
-  return bullets[chapter];
+function normalizePalaceKey(name: string): string {
+  return name.trim().replace(/宫$/, '');
 }
 
-function formatDaXianNote(chart: ZiweiChart, palace: Palace, chapterLabel: string): string {
+interface LocalizedPatternRu {
+  name: string;
+  level: Pattern['level'];
+  description: string;
+  palaceKeys: Set<string>;
+}
+
+const PATTERN_LEVEL_ORDER: Readonly<Record<Pattern['level'], number>> = {
+  excellent: 0,
+  good: 1,
+  neutral: 2,
+  caution: 3,
+};
+
+const PATTERN_LEVEL_BADGE_RU: Readonly<Record<Pattern['level'], string>> = {
+  excellent: 'высшая конфигурация',
+  good: 'сильная связка',
+  neutral: 'особый акцент',
+  caution: 'зона закалки',
+};
+
+function extractLocalizedPatternsRu(chart: ZiweiChart): LocalizedPatternRu[] {
+  const detected = detectPatterns(chart);
+  const sorted = [...detected].sort(
+    (a, b) => (PATTERN_LEVEL_ORDER[a.level] ?? 9) - (PATTERN_LEVEL_ORDER[b.level] ?? 9),
+  );
+  const seen = new Set<string>();
+  const out: LocalizedPatternRu[] = [];
+  for (const p of sorted) {
+    const tr = translatePattern(p.name, p.level, p.description, 'ru');
+    const name = stripAnyCjk(tr.name);
+    const description = stripAnyCjk(tr.description);
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push({
+      name,
+      level: p.level,
+      description,
+      palaceKeys: new Set(p.palaces.map(normalizePalaceKey)),
+    });
+  }
+  return out;
+}
+
+const SYNERGY_CHAPTERS: ReadonlySet<DomainChapterKey> = new Set([
+  'personality',
+  'career',
+  'wealth',
+  'love',
+  'move',
+  'spirit',
+]);
+
+function buildSanFangSynergyParagraph(
+  chart: ZiweiChart,
+  palace: Palace,
+  chapter: DomainChapterKey,
+  seed: string,
+): string | null {
+  if (!SYNERGY_CHAPTERS.has(chapter)) return null;
+  const relatedOffsets = [4, 8, 6];
+  const links: string[] = [];
+  for (const delta of relatedOffsets) {
+    const relBranch = normalizeBranch(palace.branch + delta);
+    const relPalace = chart.palaces.find((p) => normalizeBranch(p.branch) === relBranch);
+    if (!relPalace) continue;
+    const relOff = palaceOffsetOf(chart, relPalace.branch);
+    const relName = PALACE_SHORT_SPHERE_BY_OFFSET[relOff] ?? 'смежная сфера';
+    const eff = getEffectiveMajors(chart, relPalace);
+    const lead = eff.stars[0];
+    const leadRu = lead ? (MAJOR_PROFILES[lead.name]?.name ?? resolveStarNameRu(lead.name)) : null;
+    const relSiHua = relPalace.stars.find((s) => isValidSiHua(s.siHua))?.siHua;
+    const siNote = isValidSiHua(relSiHua) ? ` с акцентом ${SIHUA_RU[relSiHua].title.toLowerCase()}` : '';
+    const relLabel = delta === 6 ? `противоположная сфера «${relName}»` : `союзный сектор «${relName}»`;
+    links.push(leadRu ? `${relLabel} (через архетип **${leadRu}**${siNote})` : `${relLabel}${siNote}`);
+  }
+  if (links.length === 0) return null;
+  const intro = pickDeterministicVariant(`${seed}:${chapter}:sf`, SAN_FANG_SYNERGY_INTROS);
+  return `${intro} ${links.slice(0, 2).join(' и ')}. Когда вы согласуете решения сразу с этими областями, основная сфера даёт отдачу без лишнего трения.`;
+}
+
+function buildDomainAdvice(opts: {
+  chapter: DomainChapterKey;
+  leadStarName?: string;
+  brightnessTier?: BrightnessTier;
+  borrowed: boolean;
+  hasSha: boolean;
+  hasLuOrKe: boolean;
+  siHuaList: Array<Star & { siHua: SiHua }>;
+}): string[] {
+  const { chapter, leadStarName, borrowed, hasSha, hasLuOrKe, siHuaList } = opts;
+  const starAction = leadStarName ? STAR_ACTION_PROFILES[leadStarName] : undefined;
+
+  const basePractice: Record<DomainChapterKey, string> = {
+    personality:
+      'Раз в квартал сверяйте главные решения с простым вопросом: укрепляют ли они ваш личный масштаб и внутреннее равновесие.',
+    love: borrowed
+      ? 'Поскольку сектор работает по зеркальному принципу, вкладывайтесь в общее качество жизни пары — общие цели и честный быт сразу улучшают близость.'
+      : 'Берегите регулярное время вдвоём без рабочих чатов и претензий: тихий живой диалог решает больше сложных разговоров.',
+    career: hasLuOrKe
+      ? 'Делайте ставку на деловую репутацию, экспертность и рекомендации — именно люди вашего уровня быстрее всего открывают новые позиции.'
+      : 'Каждые полгода фиксируйте измеримые итоги работы в цифрах и спокойно расширяйте зону ответственности.',
+    wealth: borrowed
+      ? 'Финансовый контур связан с внутренним тонусом: не подписывайте сметы и вложения на эмоциональной усталости.'
+      : 'Держите неприкосновенный резерв отдельно от оборотных денег и вкладывайтесь в усиление основного источника дохода.',
+    health:
+      'Проходите плановую профилактику раз в год и ориентируйтесь на рекомендации врача; звёздная карта описывает лишь культурный темперамент нагрузки, а не диагноз.',
+    family:
+      'При любых общих делах или деньгах с близкими и ровесниками договаривайтесь о долях, сроках и ролях на бумаге заранее.',
+    children:
+      'Сочетайте тёплое принятие с поощрением самостоятельности: направляйте интерес в конкретное дело, где заметен результат.',
+    move: hasSha
+      ? 'В поездках, переездах и на новых рынках проверяйте логистику, документы и финансовый запас с двойной тщательностью.'
+      : 'Используйте поездки, переезды и выход за привычный круг как точку роста — заранее опирайтесь на проверенные контакты.',
+    friends:
+      'Оценивайте союзников и коллег не по громким обещаниям, а по точности в мелких договорённостях и готовности держать слово.',
+    home: hasSha
+      ? 'Все сделки с жильём, ремонты и договоры аренды планируйте с резервным бюджетом и проверкой прав собственности.'
+      : 'Обустраивайте дом поэтапно и держите его свободным от хаоса — бытовая опора напрямую усиливает остальные сферы.',
+    spirit:
+      'Закрепите в неделе обязательное время без задач и экранов: качественное переключение возвращает ясность и вкус к делу.',
+    parents:
+      'Соединяйте уважение к опыту старших с твёрдой взрослой позицией — принимайте советы как опору, а не обязанность повторять чужой путь.',
+  };
+
+  const lines: string[] = [];
+  if (starAction) {
+    lines.push(`**Что усиливает вас здесь:** ${starAction.amplify}`);
+    lines.push(`**Где главная ловушка:** ${starAction.watchOut}`);
+  } else {
+    lines.push(
+      '**Что усиливает вас здесь:** Подбирайте сильную среду и надёжных партнёров — при пустом центре сектора окружение задаёт половину результата.',
+    );
+    lines.push(
+      '**Где главная ловушка:** Не плывите по инерции в чужих сценариях; заранее проговаривайте собственные условия и рамки.',
+    );
+  }
+
+  const firstSiHua = siHuaList[0]?.siHua;
+  if (firstSiHua) {
+    lines.push(`**Акцент трансформации:** ${SIHUA_DOMAIN_ADVICE[firstSiHua]}`);
+  } else if (hasSha && chapter !== 'health') {
+    lines.push(
+      '**Режим аккуратности:** Наличие острых факторов в секторе просит выдерживать паузу в 24 часа перед резкими словами и фиксировать ключевые договорённости письменно.',
+    );
+  }
+
+  lines.push(basePractice[chapter]);
+  return lines;
+}
+
+function formatDaXianNote(
+  chart: ZiweiChart,
+  palace: Palace,
+  chapterLabel: string,
+  referenceYear: number,
+  seed: string,
+): string {
   const ageWindow = palace.daXianAge
-    ? `На возрастном отрезке **${palace.daXianAge[0]}–${palace.daXianAge[1]} лет** именно сфера «${chapterLabel}» выходит на первый план как главный 10-летний цикл вашей жизни.`
+    ? `На возрастном отрезке **${palace.daXianAge[0]}–${palace.daXianAge[1]} лет** именно ${chapterLabel} выходит на первый план как главный 10-летний цикл жизни.`
     : '';
   const activeDx =
     chart.currentDaXianIndex >= 0 ? chart.daXians[chart.currentDaXianIndex] : undefined;
-  const activeOffset = activeDx ? palaceOffsetOf(chart, activeDx.palaceBranch) : -1;
-  const activePalaceGen =
-    activeOffset >= 0 ? (PALACE_NAME_BY_OFFSET_RU[activeOffset] ?? 'текущего сектора') : 'текущего сектора';
-  const currentNote =
-    activeDx !== undefined
-      ? ` По контрольному расчёту на **2026 год** (ваш возраст счёта поколений — **${chart.currentAge} лет**) активен десятилетний этап **${activeDx.startAge}–${activeDx.endAge} лет** с центром в области ${activePalaceGen}.`
-      : '';
-  return `${ageWindow}${currentNote}`.trim();
+  const isThisPalaceActive =
+    activeDx !== undefined &&
+    normalizeBranch(activeDx.palaceBranch) === normalizeBranch(palace.branch);
+  if (!isThisPalaceActive || !activeDx) {
+    return ageWindow;
+  }
+  const callout = pickDeterministicVariant(`${seed}:dx`, ACTIVE_DAXIAN_CALLOUTS);
+  return `${ageWindow} **${callout}** (ориентир на **${referenceYear} год**, возраст счёта поколений — **${chart.currentAge} лет**, этап **${activeDx.startAge}–${activeDx.endAge} лет**).`.trim();
 }
 
-function composeOverviewSection(chart: ZiweiChart): string {
+function composeOverviewSection(
+  chart: ZiweiChart,
+  referenceYear: number,
+  patternsRu: readonly LocalizedPatternRu[],
+  seed: string,
+): string {
   const mingPalace = findPalaceByOffset(chart, 0);
   const careerPalace = findPalaceByOffset(chart, 8);
   const wealthPalace = findPalaceByOffset(chart, 4);
@@ -922,11 +1004,16 @@ function composeOverviewSection(chart: ZiweiChart): string {
   const leadSentence = leadProfile
     ? leadProfile.coreLead
     : 'Ваша карта опирается на гибкое сочетание внешних и внутренних факторов без жёсткой односторонней доминанты.';
+  const leadTier = leadStar ? classifyStarBrightness(leadStar.brightnessRaw, leadStar.brightness) : undefined;
+  const leadBrightnessNote =
+    leadStar && leadTier && STAR_BRIGHTNESS_NUANCES[leadStar.name]
+      ? ` ${STAR_BRIGHTNESS_NUANCES[leadStar.name][leadTier]}`
+      : '';
   const secondSentence = secondProfile
     ? ` Рядом действует звезда **${secondProfile.name} (${secondProfile.archetype})**, добавляя свою краску в характер и выбор решений.`
     : '';
   const emptyOverviewIntro = effMing.borrowed
-    ? ` Сектор личности в вашей карте не содержит собственных главных звёзд, поэтому перенимает динамику противоположной сферы Перемен (${sectorLoc(effMing.sourcePalace.branch)}): гибкость, умение подстраиваться под среду и опора на живой контакт с миром становятся вашими ключевыми инструментами.`
+    ? ` ${pickDeterministicVariant(`${seed}:empty-ov`, EMPTY_PALACE_TRANSITIONS)} Здесь Дворец Судьбы заимствует динамику сферы Перемен (${sectorLoc(effMing.sourcePalace.branch)}).`
     : '';
   const comboParagraph = comboNote ? ` ${comboNote}` : '';
 
@@ -955,8 +1042,8 @@ function composeOverviewSection(chart: ZiweiChart): string {
   const activeName =
     activeOffset >= 0 ? (PALACE_NAME_BY_OFFSET_RU[activeOffset] ?? 'текущего этапа') : 'текущего этапа';
   const dxLine = activeDx
-    ? `- **Текущий десятилетний цикл (на 2026 год)**: возраст ${chart.currentAge} лет попадает в этап **${activeDx.startAge}–${activeDx.endAge} лет** под знаком ${activeName} (${sectorNom(activeDx.palaceBranch)}).`
-    : `- **Возрастной ориентир (на 2026 год)**: счётом поколений вам **${chart.currentAge} лет**.`;
+    ? `- **Текущий десятилетний цикл (на ${referenceYear} год)**: возраст ${chart.currentAge} лет попадает в этап **${activeDx.startAge}–${activeDx.endAge} лет** под знаком ${activeName} (${sectorNom(activeDx.palaceBranch)}).`
+    : `- **Возрастной ориентир (на ${referenceYear} год)**: счётом поколений вам **${chart.currentAge} лет**.`;
 
   const mingStarDesc =
     effMing.stars.length > 0
@@ -984,15 +1071,28 @@ function composeOverviewSection(chart: ZiweiChart): string {
   const shenZhuRu =
     MAJOR_PROFILES[chart.shenZhu ?? '']?.name ?? AUX_STAR_NOTES[chart.shenZhu ?? '']?.name ?? 'опорная звезда';
 
-  const summaryPhrase = leadProfile
-    ? leadProfile.phrase
-    : 'Гибкий характер, раскрывающий потенциал через правильную среду и надёжные союзы.';
+  const summaryPhrase =
+    (leadStar ? STAR_ACTION_PROFILES[leadStar.name]?.sphereMotto.personality : undefined) ??
+    (leadProfile
+      ? leadProfile.phrase
+      : 'Гибкий характер, раскрывающий потенциал через правильную среду и надёжные союзы.');
   const riskLine = leadProfile ? leadProfile.riskNote : 'сохраняйте ясные приоритеты и ритм действий';
+  const balanceIntro = pickDeterministicVariant(`${seed}:bal`, OVERVIEW_BALANCE_INTROS);
+
+  const patternLines = patternsRu
+    .slice(0, 4)
+    .map(
+      (pt) =>
+        `- **${pt.name}** (*${PATTERN_LEVEL_BADGE_RU[pt.level]}*): ${pt.description}`,
+    );
 
   return [
-    `**Ключевой портрет.** ${leadSentence}${secondSentence}${emptyOverviewIntro}${comboParagraph} Главный баланс вашей натуры — уметь опираться на сильные стороны без перекоса: ${riskLine}.`,
+    `**Ключевой портрет.** ${leadSentence}${leadBrightnessNote}${secondSentence}${emptyOverviewIntro}${comboParagraph} ${balanceIntro} ${riskLine}.`,
     `**Суть в одной фразе.** ${summaryPhrase}`,
     `**Глубокий разбор карты.** Ядро личности расположено ${sectorLoc(chart.mingGongBranch)} и формируется сочетанием: ${mingStarDesc}. В основе динамики карты лежит **${juText}**. По расчёту ведущих архетипов вас поддерживают **${mingZhuRu}** (внутренний стержень) и **${shenZhuRu}** (практическая опора действий). ${bodySentence}${mingAuxDesc}`,
+    ...(patternLines.length > 0
+      ? [`**Особый почерк карты (ключевые формации).**\n${patternLines.join('\n')}`]
+      : []),
     `**Каркас четырёх ключевых сфер.**\n${describeSanFangLine('Личность', mingPalace)}\n${describeSanFangLine('Карьера и дело', careerPalace)}\n${describeSanFangLine('Богатство и поток', wealthPalace)}\n${describeSanFangLine('Перемены и мир', movePalace)}\n${dxLine}`,
     ...(siHuaStars.length > 0
       ? [`**Четыре главных акцента вашей карты.**\n${siHuaStars.join('\n')}`]
@@ -1000,7 +1100,13 @@ function composeOverviewSection(chart: ZiweiChart): string {
   ].join('\n\n');
 }
 
-function composeDomainSection(chart: ZiweiChart, chapter: DomainChapterKey): string {
+function composeDomainSection(
+  chart: ZiweiChart,
+  chapter: DomainChapterKey,
+  referenceYear: number,
+  patternsRu: readonly LocalizedPatternRu[],
+  seed: string,
+): string {
   const offset = CHAPTER_TO_OFFSET[chapter];
   const palace = findPalaceByOffset(chart, offset);
   const meta = DOMAIN_META[chapter];
@@ -1012,6 +1118,12 @@ function composeDomainSection(chart: ZiweiChart, chapter: DomainChapterKey): str
   const secondStar = eff.stars[1];
   const secondProfile = secondStar ? MAJOR_PROFILES[secondStar.name] : undefined;
   const comboNote = resolveComboText(eff.stars);
+
+  const leadTier = leadStar ? classifyStarBrightness(leadStar.brightnessRaw, leadStar.brightness) : undefined;
+  const brightnessNote =
+    leadStar && leadTier && STAR_BRIGHTNESS_NUANCES[leadStar.name]
+      ? ` ${STAR_BRIGHTNESS_NUANCES[leadStar.name][leadTier]}`
+      : '';
 
   const starSiHuaList = palace.stars.filter(
     (s): s is Star & { siHua: SiHua } => isValidSiHua(s.siHua),
@@ -1026,8 +1138,15 @@ function composeDomainSection(chart: ZiweiChart, chapter: DomainChapterKey): str
   const secondDomainSentence = secondProfile ? ` ${secondProfile.domains[chapter]}` : '';
   const comboSentence = comboNote ? ` ${comboNote}` : '';
   const borrowedSentence = eff.borrowed
-    ? ` Поскольку сектор ${sectorGen(palace.branch)} не содержит собственных главных звёзд, он как зеркало отражает качества противоположного сектора (${sectorGen(eff.sourcePalace.branch)}) — в этой сфере полезно сначала выстраивать прочный контекст, а затем принимать окончательные решения.`
+    ? ` ${pickDeterministicVariant(`${seed}:${chapter}:empty`, EMPTY_PALACE_TRANSITIONS)} Здесь сектор ${sectorGen(palace.branch)} отражает качества противоположной области (${sectorGen(eff.sourcePalace.branch)}).`
     : '';
+
+  const palaceKey = normalizePalaceKey(palace.name);
+  const chapterPatterns = patternsRu.filter((pt) => pt.palaceKeys.has(palaceKey));
+  const patternNote =
+    chapterPatterns.length > 0
+      ? ` В этой области также читается особая конфигурация карты — **«${chapterPatterns.slice(0, 2).map((p) => p.name).join('» и «')}»**, что усиливает индивидуальный рисунок событий.`
+      : '';
 
   const deepTitle = chapter === 'health' ? '**Разбор ресурса по карте.**' : '**Глубокий разбор вашей карты.**';
   const starFormatted =
@@ -1060,21 +1179,35 @@ function composeDomainSection(chart: ZiweiChart, chapter: DomainChapterKey): str
       ? `\n\nВнутри этого сектора действуют дополнительные факторы:\n${[...aux.lucky, ...aux.sha].map((item) => `- ${item}.`).join('\n')}`
       : '';
 
-  const daxianNote = formatDaXianNote(chart, palace, meta.title);
-  const advice = buildDomainAdvice(chapter, eff.borrowed, hasSha, hasLuOrKe);
+  const daxianNote = formatDaXianNote(chart, palace, meta.title, referenceYear, `${seed}:${chapter}`);
+  const synergyParagraph = !eff.borrowed
+    ? buildSanFangSynergyParagraph(chart, palace, chapter, seed)
+    : null;
+  const advice = buildDomainAdvice({
+    chapter,
+    leadStarName: leadStar?.name,
+    brightnessTier: leadTier,
+    borrowed: eff.borrowed,
+    hasSha,
+    hasLuOrKe,
+    siHuaList: starSiHuaList,
+  });
 
   const deepParagraph = eff.borrowed
-    ? `${deepTitle} ${meta.title} расположен ${sectorLoc(palace.branch)} и заимствует главные энергии из ${oppPalaceName} (${sectorLoc(eff.sourcePalace.branch)}): ${starFormatted}.${siHuaSentence}${bodyNote} ${daxianNote}${auxBlock}`
-    : `${deepTitle} ${meta.title} расположен ${sectorLoc(palace.branch)} с опорой на ${starFormatted} во взаимодействии с противоположной областью ${oppPalaceName}.${siHuaSentence}${bodyNote} ${daxianNote}${auxBlock}`;
+    ? `${deepTitle} ${meta.title} расположен ${sectorLoc(palace.branch)} и заимствует главные энергии из ${oppPalaceName} (${sectorLoc(eff.sourcePalace.branch)}): ${starFormatted}.${siHuaSentence}${bodyNote}${patternNote} ${daxianNote}${auxBlock}`
+    : `${deepTitle} ${meta.title} расположен ${sectorLoc(palace.branch)} с опорой на ${starFormatted} во взаимодействии с противоположной областью ${oppPalaceName}.${siHuaSentence}${bodyNote}${patternNote} ${daxianNote}${auxBlock}`;
 
-  const summaryText = leadProfile
-    ? `${leadProfile.phrase}`
-    : `Сфера ${meta.focusArea} строится на сочетании гибкости и практического порядка.`;
+  const summaryText =
+    (leadStar ? STAR_ACTION_PROFILES[leadStar.name]?.sphereMotto[chapter] : undefined) ??
+    (leadProfile
+      ? `${leadProfile.name} (${leadProfile.archetype}) в сфере «${meta.genitive}»: опора на ${meta.focusArea}.`
+      : `Сфера «${meta.genitive}» опирается на ${meta.focusArea}.`);
 
   return [
-    `**Ключевой вывод.** ${domainPortraitLead}${secondDomainSentence}${comboSentence}${borrowedSentence}`,
+    `**Ключевой вывод.** ${domainPortraitLead}${brightnessNote}${secondDomainSentence}${comboSentence}${borrowedSentence}`,
     `**Суть в одной фразе.** ${summaryText}`,
     deepParagraph.trim(),
+    ...(synergyParagraph ? [synergyParagraph] : []),
     `**Практический ориентир.**\n${advice.map((line) => `- ${line}`).join('\n')}`,
   ].join('\n\n');
 }
@@ -1137,9 +1270,11 @@ export function composeEditorialDatasetReport(
     cacheKey?: string;
     entitlementKey?: string;
     lang?: SupportedLang;
+    referenceYear?: number;
   },
 ): UpsertStaticDatasetReportInput {
   const lang: SupportedLang = opts?.lang ?? 'ru';
+  const referenceYear = opts?.referenceYear ?? new Date().getFullYear();
   const cacheKey = stripYearSuffixFromKey(opts?.cacheKey ?? getChartCacheKey(chart));
   const entitlementKey = normalizeEntitlementKey(
     opts?.entitlementKey ?? getChartEntitlementKey(chart),
@@ -1150,21 +1285,23 @@ export function composeEditorialDatasetReport(
   const recordKey = `${solarDate}-${hour}-${gender}`;
   const brightnessSchool = chart.brightnessSchool ?? 'XD2';
   const leapMonthPolicy = chart.leapMonthPolicy ?? DEFAULT_LEAP_MONTH;
+  const patternsRu = extractLocalizedPatternsRu(chart);
+  const seed = cacheKey;
 
   const rawSections: Record<ReportSectionKey, string> = {
-    overview: composeOverviewSection(chart),
-    personality: composeDomainSection(chart, 'personality'),
-    love: composeDomainSection(chart, 'love'),
-    career: composeDomainSection(chart, 'career'),
-    wealth: composeDomainSection(chart, 'wealth'),
-    health: composeDomainSection(chart, 'health'),
-    family: composeDomainSection(chart, 'family'),
-    children: composeDomainSection(chart, 'children'),
-    move: composeDomainSection(chart, 'move'),
-    friends: composeDomainSection(chart, 'friends'),
-    home: composeDomainSection(chart, 'home'),
-    spirit: composeDomainSection(chart, 'spirit'),
-    parents: composeDomainSection(chart, 'parents'),
+    overview: composeOverviewSection(chart, referenceYear, patternsRu, seed),
+    personality: composeDomainSection(chart, 'personality', referenceYear, patternsRu, seed),
+    love: composeDomainSection(chart, 'love', referenceYear, patternsRu, seed),
+    career: composeDomainSection(chart, 'career', referenceYear, patternsRu, seed),
+    wealth: composeDomainSection(chart, 'wealth', referenceYear, patternsRu, seed),
+    health: composeDomainSection(chart, 'health', referenceYear, patternsRu, seed),
+    family: composeDomainSection(chart, 'family', referenceYear, patternsRu, seed),
+    children: composeDomainSection(chart, 'children', referenceYear, patternsRu, seed),
+    move: composeDomainSection(chart, 'move', referenceYear, patternsRu, seed),
+    friends: composeDomainSection(chart, 'friends', referenceYear, patternsRu, seed),
+    home: composeDomainSection(chart, 'home', referenceYear, patternsRu, seed),
+    spirit: composeDomainSection(chart, 'spirit', referenceYear, patternsRu, seed),
+    parents: composeDomainSection(chart, 'parents', referenceYear, patternsRu, seed),
   };
 
   const sections: Record<string, string> = {};
@@ -1187,12 +1324,12 @@ export function composeEditorialDatasetReport(
       brightnessSchool,
       leapMonthPolicy,
       calendarRule: 'yearDivide=normal (Lunar New Year)',
-      referenceYear: 2026,
+      referenceYear,
       sourceAttribution: {
         dataset: 'v4.0-13d-composed',
         author: 'KitayAstro Editorial Engine',
         license: 'CC BY 4.0',
-        notes: 'Детерминированная русская сборка 13 глав по расчёту XD2 (split, 2026) без вызовов LLM.',
+        notes: `Детерминированная русская сборка 13 глав по расчёту ${brightnessSchool} (${leapMonthPolicy}, ${referenceYear}) без вызовов LLM.`,
       },
       chartHeader: {
         solarDate,
@@ -1295,6 +1432,7 @@ export async function ensureStaticDatasetReport(
   cacheKey: string,
   lang: SupportedLang = 'ru',
   existingChart?: ZiweiChart,
+  referenceYear = new Date().getFullYear(),
 ): Promise<StaticDatasetReportRecord | null> {
   const normalizedKey = stripYearSuffixFromKey(cacheKey);
   const existing = await getStaticDatasetReport(normalizedKey, lang);
@@ -1336,13 +1474,14 @@ export async function ensureStaticDatasetReport(
     generateChart(parsed!.birthInfo, {
       brightnessSchool: parsed!.brightnessSchool,
       leapMonth: parsed!.leapMonthPolicy,
-      referenceYear: 2026,
+      referenceYear,
     });
 
   const composed = composeEditorialDatasetReport(chart, {
     cacheKey: normalizedKey,
     entitlementKey: normalizeEntitlementKey(normalizedKey),
     lang,
+    referenceYear,
   });
 
   await upsertStaticDatasetReport(composed);
