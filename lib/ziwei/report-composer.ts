@@ -16,6 +16,7 @@ import {
   type StaticDatasetReportRecord,
   type UpsertStaticDatasetReportInput,
 } from '../server/db';
+import { Solar } from 'lunar-javascript';
 import { generateChart, type SchoolBrightnessKind } from './algorithm';
 import { BRANCHES } from './constants';
 import {
@@ -32,7 +33,7 @@ import {
   type LeapMonth,
 } from './school-config';
 import type { BrightnessSchool } from './school-data';
-import { getLiuNianSiHua, getYearBranchIndex, getYearStemIndex } from './sihua';
+import { getLiuNianSiHua, getLiuYueSiHua, getYearBranchIndex, getYearStemIndex } from './sihua';
 import type { BirthInfo, Palace, SiHua, Star, StarBrightness, ZiweiChart } from './types';
 
 export type ReportSectionKey =
@@ -1733,20 +1734,35 @@ export function composeAnnualYearForecast(
   };
 }
 
+export function getAnnualForecastYears(referenceYear: number): {
+  freeYears: readonly number[];
+  lockedYears: readonly number[];
+  allYears: readonly number[];
+} {
+  const freeYears = [referenceYear - 2, referenceYear - 1, referenceYear] as const;
+  const lockedYears = [referenceYear + 1, referenceYear + 2] as const;
+  return {
+    freeYears,
+    lockedYears,
+    allYears: [...freeYears, ...lockedYears],
+  };
+}
+
 /**
- * Return full forecasts for FREE_FORECAST_YEARS (`2024-2026`) and brief non-leaking teasers for `2027-2028`.
+ * Return full forecasts for past/current years and brief non-leaking teasers for future years.
  */
 export function composeFreeAndLockedAnnualForecasts(
   chart: ZiweiChart,
-  referenceYear = 2026,
+  referenceYear = new Date().getFullYear(),
 ): {
   freeAnnualForecasts: AnnualYearForecast[];
   lockedAnnualTeasers: LockedAnnualYearTeaser[];
 } {
-  const freeAnnualForecasts = FREE_FORECAST_YEARS.map((y) =>
+  const { freeYears, lockedYears } = getAnnualForecastYears(referenceYear);
+  const freeAnnualForecasts = freeYears.map((y) =>
     composeAnnualYearForecast(chart, y, referenceYear),
   );
-  const lockedAnnualTeasers = LOCKED_FORECAST_YEARS.map((y): LockedAnnualYearTeaser => {
+  const lockedAnnualTeasers = lockedYears.map((y): LockedAnnualYearTeaser => {
     const full = composeAnnualYearForecast(chart, y, referenceYear);
     return {
       year: full.year,
@@ -1764,20 +1780,21 @@ export function composeFreeAndLockedAnnualForecasts(
 }
 
 /**
- * Return full annual event forecasts across all 5 years (`2024-2028`) for unlocked users.
+ * Return full annual event forecasts across all 5 rolling years for unlocked users.
  */
 export function composeAllAnnualForecasts(
   chart: ZiweiChart,
-  referenceYear = 2026,
+  referenceYear = new Date().getFullYear(),
 ): AnnualYearForecast[] {
-  return ALL_FORECAST_YEARS.map((y) => composeAnnualYearForecast(chart, y, referenceYear));
+  const { allYears } = getAnnualForecastYears(referenceYear);
+  return allYears.map((y) => composeAnnualYearForecast(chart, y, referenceYear));
 }
 
 // ═════════════════════════════════════════════════════════════════════════════
-// ПОЛУГОДОВОЙ НАВИГАТОР (2026-H2 И 2027-H1 БЕСПЛАТНО; 2027-H2..2028-H2 ПО ДОСТУПУ)
+// ПОЛУГОДОВОЙ НАВИГАТОР (СКОЛЬЗЯЩЕЕ ОКНО + ПОМЕСЯЧНЫЕ СЛОИ)
 // ═════════════════════════════════════════════════════════════════════════════
 
-export type PeriodId = '2026-H2' | '2027-H1' | '2027-H2' | '2028-H1' | '2028-H2';
+export type PeriodId = `${number}-H${1 | 2}`;
 
 export const FREE_PERIOD_IDS = ['2026-H2', '2027-H1'] as const satisfies readonly PeriodId[];
 export const LOCKED_PERIOD_IDS = ['2027-H2', '2028-H1', '2028-H2'] as const satisfies readonly PeriodId[];
@@ -1788,6 +1805,22 @@ export const ALL_PERIOD_IDS = [
   '2028-H1',
   '2028-H2',
 ] as const satisfies readonly PeriodId[];
+
+export interface PeriodMonthlyItem {
+  month: number;
+  monthLabel: string;
+  shortMonth: string;
+  lunarMonth: number;
+  isLeapLunarMonth: boolean;
+  focusSphere: string;
+  focusSector: string;
+  score: number;
+  role: 'peak' | 'caution' | 'steady';
+  badge: string;
+  luStarName?: string;
+  jiStarName?: string;
+  summary: string;
+}
 
 export interface PeriodForecast {
   id: PeriodId;
@@ -1812,6 +1845,9 @@ export interface PeriodForecast {
     love: string;
     warning: string;
   };
+  monthlyBreakdown: PeriodMonthlyItem[];
+  keyMonths: PeriodMonthlyItem[];
+  cautionMonth: PeriodMonthlyItem;
 }
 
 export interface LockedPeriodTeaser {
@@ -1830,74 +1866,381 @@ export interface LockedPeriodTeaser {
   teaser: string;
 }
 
-interface PeriodMeta {
+export interface ForecastAnchor {
+  year: number;
+  half: 1 | 2;
+  referenceDate: string;
+}
+
+export interface PeriodSlot {
+  id: PeriodId;
   year: number;
   half: 1 | 2;
   label: string;
   shortLabel: string;
   periodRange: string;
   isFree: boolean;
+  slotIndex: number;
 }
 
-const PERIOD_META: Record<PeriodId, PeriodMeta> = {
-  '2026-H2': {
-    year: 2026,
-    half: 2,
-    label: 'II полугодие 2026',
-    shortLabel: 'II пол. 2026',
-    periodRange: 'июль — декабрь 2026',
-    isFree: true,
-  },
-  '2027-H1': {
-    year: 2027,
-    half: 1,
-    label: 'I полугодие 2027',
-    shortLabel: 'I пол. 2027',
-    periodRange: 'январь — июнь 2027',
-    isFree: true,
-  },
-  '2027-H2': {
-    year: 2027,
-    half: 2,
-    label: 'II полугодие 2027',
-    shortLabel: 'II пол. 2027',
-    periodRange: 'июль — декабрь 2027',
-    isFree: false,
-  },
-  '2028-H1': {
-    year: 2028,
-    half: 1,
-    label: 'I полугодие 2028',
-    shortLabel: 'I пол. 2028',
-    periodRange: 'январь — июнь 2028',
-    isFree: false,
-  },
-  '2028-H2': {
-    year: 2028,
-    half: 2,
-    label: 'II полугодие 2028',
-    shortLabel: 'II пол. 2028',
-    periodRange: 'июль — декабрь 2028',
-    isFree: false,
-  },
+export function resolveForecastAnchor(
+  referenceDate?: string,
+  referenceYear?: number,
+): ForecastAnchor {
+  if (typeof referenceDate === 'string') {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(referenceDate.trim());
+    if (m) {
+      const year = Number(m[1]);
+      const month = Number(m[2]);
+      return {
+        year,
+        half: month <= 6 ? 1 : 2,
+        referenceDate: m[0],
+      };
+    }
+  }
+  if (typeof referenceYear === 'number' && Number.isInteger(referenceYear)) {
+    return {
+      year: referenceYear,
+      half: 2,
+      referenceDate: `${referenceYear}-07-15`,
+    };
+  }
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = now.getMonth() + 1;
+  const d = now.getDate();
+  return {
+    year: y,
+    half: m <= 6 ? 1 : 2,
+    referenceDate: `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`,
+  };
+}
+
+export function buildRollingPeriodSlots(
+  anchorYear: number,
+  anchorHalf: 1 | 2,
+  count = 5,
+): PeriodSlot[] {
+  const slots: PeriodSlot[] = [];
+  for (let i = 0; i < count; i++) {
+    const absIdx = anchorYear * 2 + (anchorHalf - 1) + i;
+    const year = Math.floor(absIdx / 2);
+    const half = (absIdx % 2 === 0 ? 1 : 2) as 1 | 2;
+    const roman = half === 1 ? 'I' : 'II';
+    slots.push({
+      id: `${year}-H${half}` as PeriodId,
+      year,
+      half,
+      label: `${roman} полугодие ${year}`,
+      shortLabel: `${roman} пол. ${year}`,
+      periodRange: half === 1 ? `январь — июнь ${year}` : `июль — декабрь ${year}`,
+      isFree: i < 2,
+      slotIndex: i,
+    });
+  }
+  return slots;
+}
+
+function parsePeriodId(periodId: PeriodId): { year: number; half: 1 | 2 } {
+  const match = /^(\d{4})-H([12])$/.exec(periodId);
+  if (!match) {
+    throw new RangeError(`Invalid PeriodId: ${periodId}`);
+  }
+  return {
+    year: Number(match[1]),
+    half: Number(match[2]) as 1 | 2,
+  };
+}
+
+const MONTH_NAMES_NOM_RU: readonly string[] = [
+  'Январь',
+  'Февраль',
+  'Март',
+  'Апрель',
+  'Май',
+  'Июнь',
+  'Июль',
+  'Август',
+  'Сентябрь',
+  'Октябрь',
+  'Ноябрь',
+  'Декабрь',
+];
+
+const MONTH_NAMES_SHORT_RU: readonly string[] = [
+  'Янв',
+  'Фев',
+  'Мар',
+  'Апр',
+  'Май',
+  'Июн',
+  'Июл',
+  'Авг',
+  'Сен',
+  'Окт',
+  'Ноя',
+  'Дек',
+];
+
+const MONTHLY_BRIGHTNESS_SCORE: Readonly<Record<string, number>> = {
+  '庙': 6,
+  '旺': 4,
+  '得': 2,
+  '地': 2,
+  '利': 0,
+  '平': 0,
+  '闲': -1,
+  '不': -3,
+  '陷': -6,
 };
 
+const AUSPICIOUS_MONTHLY_STARS: ReadonlySet<string> = new Set([
+  '左辅',
+  '右弼',
+  '天魁',
+  '天钺',
+  '文昌',
+  '文曲',
+  '禄存',
+  '天马',
+]);
+
+const MALEFIC_MONTHLY_STARS: ReadonlySet<string> = new Set([
+  '擎羊',
+  '陀罗',
+  '火星',
+  '铃星',
+  '地空',
+  '地劫',
+]);
+
+function scoreTriggerConfluence(
+  hitBranch: number | undefined,
+  monthBranch: number,
+  weights: readonly [number, number, number],
+): number {
+  if (hitBranch === undefined) return 0;
+  const b = normalizeBranch(hitBranch);
+  if (b === monthBranch) return weights[0];
+  if (b === normalizeBranch(monthBranch + 6)) return weights[1];
+  if (
+    b === normalizeBranch(monthBranch + 4) ||
+    b === normalizeBranch(monthBranch + 8)
+  ) {
+    return weights[2];
+  }
+  return 0;
+}
+
+function formatStarDisplayRu(rawStarName: string): string {
+  const major = MAJOR_PROFILES[rawStarName];
+  if (major) return `${major.name} (${major.archetype})`;
+  return resolveStarNameRu(rawStarName);
+}
+
+function composeHalfYearMonthlyLayer(
+  chart: ZiweiChart,
+  year: number,
+  half: 1 | 2,
+): {
+  monthlyBreakdown: PeriodMonthlyItem[];
+  keyMonths: PeriodMonthlyItem[];
+  cautionMonth: PeriodMonthlyItem;
+} {
+  const calendarMonths = half === 1 ? [1, 2, 3, 4, 5, 6] : [7, 8, 9, 10, 11, 12];
+  const natalLunarMonth = Math.max(1, Math.min(12, Math.abs(chart.lunarInfo.lunarMonth)));
+
+  interface DraftMonth {
+    month: number;
+    monthLabel: string;
+    shortMonth: string;
+    lunarMonth: number;
+    isLeapLunarMonth: boolean;
+    focusSphere: string;
+    focusSector: string;
+    score: number;
+    luStarName?: string;
+    luSphere: string;
+    jiStarName?: string;
+    jiSphere: string;
+    starsText: string;
+  }
+
+  const drafts: DraftMonth[] = calendarMonths.map((month) => {
+    const lunar = Solar.fromYmd(year, month, 15).getLunar();
+    const lunarYear = Number(lunar.getYear());
+    const rawLunarMonth = Number(lunar.getMonth());
+    const lunarMonth = Math.max(1, Math.min(12, Math.abs(rawLunarMonth)));
+    const isLeapLunarMonth = rawLunarMonth < 0;
+
+    const lunarYearStem = getYearStemIndex(lunarYear);
+    const lunarYearBranch = getYearBranchIndex(lunarYear);
+    const douJunBranch = normalizeBranch(lunarYearBranch - (natalLunarMonth - 1) + chart.birthInfo.hour);
+    const monthBranch = normalizeBranch(douJunBranch + (lunarMonth - 1));
+
+    const monthPalace = getPalaceByBranchOrFallback(chart, monthBranch);
+    const monthOffset = palaceOffsetOf(chart, monthPalace.branch);
+    const focusSphere = PALACE_SHORT_SPHERE_BY_OFFSET[monthOffset] ?? 'Личность и характер';
+    const focusSector = sectorNom(monthPalace.branch);
+    const monthStarsDesc = describePalaceStarsPlain(chart, monthPalace);
+
+    const lySiHua = getLiuYueSiHua(lunarYearStem, lunarMonth, { isLeapMonth: isLeapLunarMonth });
+    const luRaw = lySiHua.transforms['禄'];
+    const quanRaw = lySiHua.transforms['权'];
+    const keRaw = lySiHua.transforms['科'];
+    const jiRaw = lySiHua.transforms['忌'];
+
+    const luHit = findPalaceContainingStar(chart, luRaw);
+    const quanHit = findPalaceContainingStar(chart, quanRaw);
+    const keHit = findPalaceContainingStar(chart, keRaw);
+    const jiHit = findPalaceContainingStar(chart, jiRaw);
+
+    let score = 60;
+    for (const s of monthPalace.stars) {
+      if (s.type === 'major' && s.brightnessRaw) {
+        score += MONTHLY_BRIGHTNESS_SCORE[s.brightnessRaw] ?? 0;
+      }
+      if (AUSPICIOUS_MONTHLY_STARS.has(s.name)) {
+        score += 4;
+      } else if (MALEFIC_MONTHLY_STARS.has(s.name)) {
+        score -= 4;
+      }
+      if (s.siHua === '禄') score += 6;
+      else if (s.siHua === '权' || s.siHua === '科') score += 4;
+      else if (s.siHua === '忌') score -= 7;
+    }
+
+    score += scoreTriggerConfluence(luHit?.palace.branch, monthBranch, [18, 12, 8]);
+    score += scoreTriggerConfluence(quanHit?.palace.branch, monthBranch, [14, 9, 6]);
+    score += scoreTriggerConfluence(keHit?.palace.branch, monthBranch, [12, 8, 6]);
+    score += scoreTriggerConfluence(jiHit?.palace.branch, monthBranch, [-18, -14, -7]);
+
+    if (luHit && luHit.star.siHua === '禄') score += 6;
+    if (jiHit && jiHit.star.siHua === '忌') score -= 8;
+    if (monthOffset === 4 || monthOffset === 8) score += 4;
+    else if (monthOffset === 0 || monthOffset === 2) score += 2;
+
+    const clampedScore = Math.max(15, Math.min(98, Math.round(score)));
+    const luSphere = luHit
+      ? PALACE_SHORT_SPHERE_BY_OFFSET[palaceOffsetOf(chart, luHit.palace.branch)] ?? focusSphere
+      : focusSphere;
+    const jiSphere = jiHit
+      ? PALACE_SHORT_SPHERE_BY_OFFSET[palaceOffsetOf(chart, jiHit.palace.branch)] ?? focusSphere
+      : focusSphere;
+
+    return {
+      month,
+      monthLabel: `${MONTH_NAMES_NOM_RU[month - 1]} ${year}`,
+      shortMonth: MONTH_NAMES_SHORT_RU[month - 1] ?? `${month}`,
+      lunarMonth,
+      isLeapLunarMonth,
+      focusSphere: stripAnyCjk(focusSphere),
+      focusSector: stripAnyCjk(focusSector),
+      score: clampedScore,
+      luStarName: stripAnyCjk(formatStarDisplayRu(luRaw)),
+      luSphere: stripAnyCjk(luSphere),
+      jiStarName: stripAnyCjk(formatStarDisplayRu(jiRaw)),
+      jiSphere: stripAnyCjk(jiSphere),
+      starsText: stripAnyCjk(monthStarsDesc.namesText),
+    };
+  });
+
+  const sortedDesc = [...drafts].sort((a, b) => b.score - a.score || a.month - b.month);
+  const peakMonthsSet = new Set<number>(sortedDesc.slice(0, 2).map((d) => d.month));
+  const remaining = drafts.filter((d) => !peakMonthsSet.has(d.month));
+  const cautionTarget = [...remaining].sort((a, b) => a.score - b.score || a.month - b.month)[0];
+  const cautionMonthNum = cautionTarget?.month ?? drafts[drafts.length - 1]!.month;
+
+  const items: PeriodMonthlyItem[] = drafts.map((d) => {
+    const role: PeriodMonthlyItem['role'] = peakMonthsSet.has(d.month)
+      ? 'peak'
+      : d.month === cautionMonthNum
+        ? 'caution'
+        : 'steady';
+    const badge =
+      role === 'peak'
+        ? 'Ключевой месяц'
+        : role === 'caution'
+          ? 'Требует внимания'
+          : 'Ровный ритм';
+
+    let summary: string;
+    if (role === 'peak') {
+      summary = `Сильное окно для сферы «${d.focusSphere}» (${d.focusSector}): импульс притока через звезду ${d.luStarName} усиливает направление «${d.luSphere}». Благоприятно двигать важные договорённости и проекты.`;
+    } else if (role === 'caution') {
+      summary = `Месяц проверки темпа в сфере «${d.focusSphere}» (${d.focusSector}): узел внимания ложится на ${d.jiStarName} в секторе «${d.jiSphere}». Не спешите с рисковыми шагами и перепроверяйте условия.`;
+    } else {
+      summary = `Спокойный темп в сфере «${d.focusSphere}» (${d.focusSector}, фон: ${d.starsText}). Подходит для планомерного укрепления позиций и текущих задач.`;
+    }
+
+    return {
+      month: d.month,
+      monthLabel: d.monthLabel,
+      shortMonth: d.shortMonth,
+      lunarMonth: d.lunarMonth,
+      isLeapLunarMonth: d.isLeapLunarMonth,
+      focusSphere: d.focusSphere,
+      focusSector: d.focusSector,
+      score: d.score,
+      role,
+      badge,
+      ...(d.luStarName ? { luStarName: d.luStarName } : {}),
+      ...(d.jiStarName ? { jiStarName: d.jiStarName } : {}),
+      summary: stripAnyCjk(summary),
+    };
+  });
+
+  const keyMonths = items
+    .filter((m) => m.role === 'peak')
+    .sort((a, b) => b.score - a.score || a.month - b.month);
+  const cautionMonth = items.find((m) => m.role === 'caution') ?? items[items.length - 1]!;
+
+  return {
+    monthlyBreakdown: items,
+    keyMonths,
+    cautionMonth,
+  };
+}
+
 /**
- * Compose a personalized half-year forecast (`PeriodForecast`) on top of annual orbital dynamics.
+ * Compose a personalized half-year forecast (`PeriodForecast`) combining annual triggers and real monthly dynamics.
  */
 export function composePeriodForecast(
   chart: ZiweiChart,
   periodId: PeriodId,
-  referenceYear = 2026,
+  referenceYear = new Date().getFullYear(),
+  slot?: PeriodSlot,
+  referenceDate?: string,
 ): PeriodForecast {
-  const meta = PERIOD_META[periodId];
-  const annual = composeAnnualYearForecast(chart, meta.year, referenceYear);
+  const parsed = parsePeriodId(periodId);
+  const anchor = resolveForecastAnchor(referenceDate, referenceYear);
+  const meta: PeriodSlot = slot ?? {
+    id: periodId,
+    year: parsed.year,
+    half: parsed.half,
+    label: `${parsed.half === 1 ? 'I' : 'II'} полугодие ${parsed.year}`,
+    shortLabel: `${parsed.half === 1 ? 'I' : 'II'} пол. ${parsed.year}`,
+    periodRange: parsed.half === 1 ? `январь — июнь ${parsed.year}` : `июль — декабрь ${parsed.year}`,
+    isFree:
+      parsed.year * 2 + (parsed.half - 1) <= anchor.year * 2 + (anchor.half - 1) + 1,
+    slotIndex: Math.max(
+      0,
+      parsed.year * 2 + (parsed.half - 1) - (anchor.year * 2 + (anchor.half - 1)),
+    ),
+  };
+
+  const annual = composeAnnualYearForecast(chart, meta.year, anchor.year);
+  const monthly = composeHalfYearMonthlyLayer(chart, meta.year, meta.half);
   const [lu, quan, ke, ji] = annual.triggers;
   const ageText = formatAgeRu(annual.ageInYear);
+  const peakNames = monthly.keyMonths.map((m) => m.monthLabel).join(' и ');
+  const cautionLabel = monthly.cautionMonth.monthLabel;
+
   const phaseNote =
     meta.half === 1
-      ? `Первая половина ${meta.year} года (${meta.periodRange}, ${ageText}) задаёт стартовый курс в сфере «${annual.focusSphere}». Это время перестройки ориентиров, подготовки договорённостей и выбора опоры через поддержку (${ke?.starName ?? 'наставников'}).`
-      : `Вторая половина ${meta.year} года (${meta.periodRange}, ${ageText}) переводит сценарий в зрелую фазу отдачи в сфере «${annual.focusSphere}». Решения первого полугодия дают проверяемый результат, особенно в области «${lu?.targetSphere ?? annual.focusSphere}».`;
+      ? `Первая половина ${meta.year} года (${meta.periodRange}, ${ageText}) задаёт стартовый курс в сфере «${annual.focusSphere}». Это время перестройки ориентиров и выбора опоры через поддержку (${ke?.starName ?? 'наставников'}). Помесячный ритм выделяет окна подъёма (${peakNames}) и точку особой осмотрительности (${cautionLabel}).`
+      : `Вторая половина ${meta.year} года (${meta.periodRange}, ${ageText}) переводит сценарий в зрелую фазу отдачи в сфере «${annual.focusSphere}». Решения первого полугодия дают проверяемый результат в области «${lu?.targetSphere ?? annual.focusSphere}», с пиками активности в ${peakNames} и контрольной точкой в ${cautionLabel}.`;
 
   const headline = stripAnyCjk(
     `${meta.label}: фокус на «${annual.focusSphere}» (${annual.focusStars})`,
@@ -1906,8 +2249,8 @@ export function composePeriodForecast(
 
   const wealth = stripAnyCjk(
     meta.half === 1
-      ? `В первом полугодии ${meta.year} важно заложить ясные финансовые правила и не распыляться. ${annual.spheres.wealth}`
-      : `Во втором полугодии ${meta.year} деньги приходят через закрепление договорённостей и дисциплину. ${annual.spheres.wealth}`,
+      ? `В первом полугодии ${meta.year} важно заложить ясные финансовые правила и опираться на ключевые месяцы (${peakNames}). ${annual.spheres.wealth}`
+      : `Во втором полугодии ${meta.year} деньги приходят через закрепление договорённостей, особенно в пики (${peakNames}). ${annual.spheres.wealth}`,
   );
 
   const career = stripAnyCjk(
@@ -1923,9 +2266,7 @@ export function composePeriodForecast(
   );
 
   const warning = stripAnyCjk(
-    meta.half === 1
-      ? `В начале цикла ${meta.year} не форсируйте решения в зоне «${ji?.targetSphere ?? annual.focusSphere}». ${annual.spheres.warning}`
-      : `Во второй половине ${meta.year} держите резерв времени и проверяйте условия в зоне «${ji?.targetSphere ?? annual.focusSphere}». ${annual.spheres.warning}`,
+    `В ${cautionLabel} («${monthly.cautionMonth.focusSphere}») держите запас времени и избегайте поспешных шагов. В годовой зоне «${ji?.targetSphere ?? annual.focusSphere}» проверяйте условия. ${annual.spheres.warning}`,
   );
 
   return {
@@ -1951,52 +2292,66 @@ export function composePeriodForecast(
       love,
       warning,
     },
+    monthlyBreakdown: monthly.monthlyBreakdown,
+    keyMonths: monthly.keyMonths,
+    cautionMonth: monthly.cautionMonth,
   };
 }
 
 /**
- * Return free half-year forecasts (`2026-H2`, `2027-H1`) and non-leaking locked teasers (`2027-H2`..`2028-H2`).
+ * Return free half-year forecasts (first 2 rolling slots) and non-leaking locked teasers (next 3 slots).
  */
 export function composeFreeAndLockedPeriodForecasts(
   chart: ZiweiChart,
-  referenceYear = 2026,
+  referenceYear?: number,
+  referenceDate?: string,
 ): {
   freePeriodForecasts: PeriodForecast[];
   lockedPeriodTeasers: LockedPeriodTeaser[];
 } {
-  const freePeriodForecasts = FREE_PERIOD_IDS.map((id) =>
-    composePeriodForecast(chart, id, referenceYear),
-  );
-  const lockedPeriodTeasers = LOCKED_PERIOD_IDS.map((id): LockedPeriodTeaser => {
-    const full = composePeriodForecast(chart, id, referenceYear);
-    return {
-      id: full.id,
-      year: full.year,
-      half: full.half,
-      label: full.label,
-      shortLabel: full.shortLabel,
-      periodRange: full.periodRange,
-      isFree: false,
-      yearTitle: full.yearTitle,
-      ageInYear: full.ageInYear,
-      focusSphere: full.focusSphere,
-      focusSector: full.focusSector,
-      headline: full.headline,
-      teaser: stripAnyCjk(
-        `В ${full.label} (${full.periodRange}, ${formatAgeRu(full.ageInYear)}) ключевые события затронут сферу «${full.focusSphere}» (${full.focusSector}). Детальный разбор доходов, карьеры, отношений и точки внимания доступен в полном разборе.`,
-      ),
-    };
-  });
+  const anchor = resolveForecastAnchor(referenceDate, referenceYear);
+  const slots = buildRollingPeriodSlots(anchor.year, anchor.half, 5);
+  const freePeriodForecasts = slots
+    .filter((s) => s.isFree)
+    .map((s) => composePeriodForecast(chart, s.id, anchor.year, s, anchor.referenceDate));
+
+  const lockedPeriodTeasers = slots
+    .filter((s) => !s.isFree)
+    .map((s): LockedPeriodTeaser => {
+      const full = composePeriodForecast(chart, s.id, anchor.year, s, anchor.referenceDate);
+      return {
+        id: full.id,
+        year: full.year,
+        half: full.half,
+        label: full.label,
+        shortLabel: full.shortLabel,
+        periodRange: full.periodRange,
+        isFree: false,
+        yearTitle: full.yearTitle,
+        ageInYear: full.ageInYear,
+        focusSphere: full.focusSphere,
+        focusSector: full.focusSector,
+        headline: full.headline,
+        teaser: stripAnyCjk(
+          `В ${full.label} (${full.periodRange}, ${formatAgeRu(full.ageInYear)}) ключевые события затронут сферу «${full.focusSphere}» (${full.focusSector}). Помесячный календарь, 2 ключевых месяца и зона внимания доступны в полном разборе.`,
+        ),
+      };
+    });
   return { freePeriodForecasts, lockedPeriodTeasers };
 }
 
 /**
- * Return all 5 half-year forecasts (`2026-H2`..`2028-H2`) for unlocked reports.
+ * Return all 5 rolling half-year forecasts with monthly dynamics for unlocked reports.
  */
 export function composeAllPeriodForecasts(
   chart: ZiweiChart,
-  referenceYear = 2026,
+  referenceYear?: number,
+  referenceDate?: string,
 ): PeriodForecast[] {
-  return ALL_PERIOD_IDS.map((id) => composePeriodForecast(chart, id, referenceYear));
+  const anchor = resolveForecastAnchor(referenceDate, referenceYear);
+  const slots = buildRollingPeriodSlots(anchor.year, anchor.half, 5);
+  return slots.map((s) =>
+    composePeriodForecast(chart, s.id, anchor.year, s, anchor.referenceDate),
+  );
 }
 

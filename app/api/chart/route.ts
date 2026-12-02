@@ -50,6 +50,7 @@ import {
 import {
   composeFreeAndLockedAnnualForecasts,
   composeFreeAndLockedPeriodForecasts,
+  resolveForecastAnchor,
 } from '@/lib/ziwei/report-composer';
 
 export const runtime = 'nodejs';
@@ -254,16 +255,15 @@ export async function POST(req: Request): Promise<Response> {
     ? await hasStaticDatasetReport(cacheKey, lang)
     : true;
   const teasers = generateChartTeasers(chart, summary, patterns, lang);
-  const forecastRefYear =
-    refYearParsed.value ??
-    (refDateParsed.value ? Number(refDateParsed.value.slice(0, 4)) : 2026);
+  const forecastAnchor = resolveForecastAnchor(refDateParsed.value, refYearParsed.value);
   const { freeAnnualForecasts, lockedAnnualTeasers } = composeFreeAndLockedAnnualForecasts(
     chart,
-    forecastRefYear,
+    forecastAnchor.year,
   );
   const { freePeriodForecasts, lockedPeriodTeasers } = composeFreeAndLockedPeriodForecasts(
     chart,
-    forecastRefYear,
+    forecastAnchor.year,
+    forecastAnchor.referenceDate,
   );
   const localizedSummary = translateChartSummary(chart, summary, patterns, lang);
   const localizedCity = resolveLocalizedCityDisplay(chart, lang);
@@ -282,6 +282,8 @@ export async function POST(req: Request): Promise<Response> {
         leapMonthPolicy: chart.leapMonthPolicy ?? (genOpts.leapMonth ?? DEFAULT_LEAP_MONTH),
         cacheKey,
         entitlementKey,
+        forecastReferenceDate: forecastAnchor.referenceDate,
+        forecastReferenceYear: forecastAnchor.year,
         chart,
         summary,
         patterns,
