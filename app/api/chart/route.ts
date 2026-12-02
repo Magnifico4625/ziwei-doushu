@@ -19,6 +19,7 @@ import {
   scopedTopicKey,
 } from '@/lib/server/cache';
 import {
+  computeFormTrueSolarSummary,
   getRateLimitRedis,
   jsonError,
   normalizeSchoolCompare,
@@ -233,6 +234,10 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   const chart = resolvedNatal.value;
+  const trueSolarTime =
+    rawBody.form !== undefined
+      ? computeFormTrueSolarSummary(rawBody.form, lang, fallbackZone, lateZishi)
+      : undefined;
   const cacheKey = getChartCacheKey(chart, { targetYear });
   const entitlementKey = getChartEntitlementKey(chart);
   const summary = analyzeChartSummary(chart, { targetYear });
@@ -286,6 +291,7 @@ export async function POST(req: Request): Promise<Response> {
         lockedAnnualTeasers,
         freePeriodForecasts,
         lockedPeriodTeasers,
+        ...(trueSolarTime ? { trueSolarTime } : {}),
         localizedSummary,
         localizedPatterns: localizedSummary.patterns,
         hasCachedInterpretation: cached,
