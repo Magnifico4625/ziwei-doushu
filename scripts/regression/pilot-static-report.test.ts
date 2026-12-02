@@ -54,6 +54,23 @@ function makeJsonReq(url: string, body: unknown, headers: Record<string, string>
   });
 }
 
+function assertValidPeriodMonthlyLayer(fp: PeriodForecast): void {
+  const expectedMonths = fp.half === 1 ? [1, 2, 3, 4, 5, 6] : [7, 8, 9, 10, 11, 12];
+  assert.equal(fp.monthlyBreakdown.length, 6, `${fp.id} should contain 6 months`);
+  assert.deepEqual(
+    fp.monthlyBreakdown.map((m) => m.month),
+    expectedMonths,
+    `${fp.id} months should follow calendar order`,
+  );
+  assert.equal(fp.keyMonths.length, 2, `${fp.id} should highlight 2 key months`);
+  for (const km of fp.keyMonths) {
+    assert.equal(km.role, 'peak');
+    assert.notEqual(km.month, fp.cautionMonth.month, `${fp.id} cautionMonth must not overlap keyMonths`);
+  }
+  assert.equal(fp.cautionMonth.role, 'caution');
+  assert.equal(JSON.stringify(fp.monthlyBreakdown).match(CJK_RE), null, `${fp.id} monthlyBreakdown CJK leak`);
+}
+
 async function main(): Promise<void> {
   const prevSecret = process.env.ACCESS_TOKEN_SECRET;
   const prevPaywall = process.env.AI_PAYWALL_MODE;
@@ -157,7 +174,7 @@ async function main(): Promise<void> {
     const pilotReportRes = await reportPOST(
       makeJsonReq(
         'http://localhost/api/report',
-        { cacheKey: pilotCacheKey, lang: 'ru' },
+        { cacheKey: pilotCacheKey, referenceDate: '2026-12-02', lang: 'ru' },
         { Authorization: `Bearer ${pilotUnlockJson.accessToken}` },
       ),
     );
@@ -169,9 +186,13 @@ async function main(): Promise<void> {
       sections: Record<string, string>;
       annualForecasts: AnnualYearForecast[];
       periodForecasts: PeriodForecast[];
+      forecastReferenceDate: string;
+      forecastReferenceYear: number;
     };
     assert.equal(pilotReportJson.version, 'v4.0-13d-editorial-pilot-1');
     assert.equal(pilotReportJson.sections.overview, 'Эталонный обзор');
+    assert.equal(pilotReportJson.forecastReferenceDate, '2026-12-02');
+    assert.equal(pilotReportJson.forecastReferenceYear, 2026);
     assert.deepEqual(pilotReportJson.annualForecasts.map((f) => f.year), [2024, 2025, 2026, 2027, 2028]);
     assert.equal(JSON.stringify(pilotReportJson.annualForecasts).match(CJK_RE), null);
     assert.deepEqual(pilotReportJson.periodForecasts.map((p) => p.id), [
@@ -182,6 +203,9 @@ async function main(): Promise<void> {
       '2028-H2',
     ]);
     assert.equal(JSON.stringify(pilotReportJson.periodForecasts).match(CJK_RE), null);
+    for (const fp of pilotReportJson.periodForecasts) {
+      assertValidPeriodMonthlyLayer(fp);
+    }
 
     // 2) Arbitrary dates across 1955..2003 generate zero-CJK 13-chapter reports on demand
     for (const birth of arbitraryBirths) {
@@ -203,7 +227,14 @@ async function main(): Promise<void> {
         freeAnnualForecasts: AnnualYearForecast[];
         lockedAnnualTeasers: Array<LockedAnnualYearTeaser & { spheres?: unknown }>;
         freePeriodForecasts: PeriodForecast[];
-        lockedPeriodTeasers: Array<LockedPeriodTeaser & { spheres?: unknown }>;
+        lockedPeriodTeasers: Array<
+          LockedPeriodTeaser & {
+            spheres?: unknown;
+            monthlyBreakdown?: unknown;
+            keyMonths?: unknown;
+            cautionMonth?: unknown;
+          }
+        >;
       };
       assert.equal(arbChartJson.hasStaticReport, true);
       assert.equal(arbChartJson.sections, undefined);
@@ -227,9 +258,13 @@ async function main(): Promise<void> {
         assert.equal(freePeriod.triggers.length, 4);
         assert.ok(freePeriod.spheres.wealth.length > 30);
         assert.ok(freePeriod.spheres.warning.length > 30);
+        assertValidPeriodMonthlyLayer(freePeriod);
       }
       for (const lockedPeriod of arbChartJson.lockedPeriodTeasers) {
         assert.equal(lockedPeriod.spheres, undefined);
+        assert.equal(lockedPeriod.monthlyBreakdown, undefined);
+        assert.equal(lockedPeriod.keyMonths, undefined);
+        assert.equal(lockedPeriod.cautionMonth, undefined);
       }
 
       // Strictly locked without token (402)
@@ -256,7 +291,7 @@ async function main(): Promise<void> {
       const postReportRes = await reportPOST(
         makeJsonReq(
           'http://localhost/api/report',
-          { cacheKey: arbChartJson.cacheKey, lang: 'ru' },
+          { cacheKey: arbChartJson.cacheKey, referenceDate: '2026-12-02', lang: 'ru' },
           { Authorization: `Bearer ${unlockJson.accessToken}` },
         ),
       );
@@ -286,6 +321,7 @@ async function main(): Promise<void> {
       for (const fp of postReportJson.periodForecasts) {
         assert.equal(fp.triggers.length, 4);
         assert.ok(fp.spheres.career.length > 30);
+        assertValidPeriodMonthlyLayer(fp);
       }
 
       for (const secKey of REQUIRED_SECTIONS) {
@@ -298,7 +334,7 @@ async function main(): Promise<void> {
 
       const getReportRes = await reportGET(
         new Request(
-          `http://localhost/api/report?cacheKey=${encodeURIComponent(arbChartJson.cacheKey)}&lang=ru`,
+          `http://localhost/api/report?cacheKey=${encodeURIComponent(arbChartJson.cacheKey)}&referenceDate=2026-12-02&lang=ru`,
           {
             method: 'GET',
             headers: { Authorization: `Bearer ${unlockJson.accessToken}` },
@@ -316,6 +352,117 @@ async function main(): Promise<void> {
         ),
       );
       assert.equal(mismatchRes.status, 402);
+    }
+
+    // 2b) Rolling half-year window across reference dates (2026-12-02, 2027-03-15, 2027-09-01)
+    const rollingCases = [
+      {
+        referenceDate: '2026-12-02',
+        expectedYear: 2026,
+        expectedFree: ['2026-H2', '2027-H1'],
+        expectedLocked: ['2027-H2', '2028-H1', '2028-H2'],
+        expectedAnnualYears: [2024, 2025, 2026, 2027, 2028],
+      },
+      {
+        referenceDate: '2027-03-15',
+        expectedYear: 2027,
+        expectedFree: ['2027-H1', '2027-H2'],
+        expectedLocked: ['2028-H1', '2028-H2', '2029-H1'],
+        expectedAnnualYears: [2025, 2026, 2027, 2028, 2029],
+      },
+      {
+        referenceDate: '2027-09-01',
+        expectedYear: 2027,
+        expectedFree: ['2027-H2', '2028-H1'],
+        expectedLocked: ['2028-H2', '2029-H1', '2029-H2'],
+        expectedAnnualYears: [2025, 2026, 2027, 2028, 2029],
+      },
+    ] as const;
+
+    const rollingBirth = { year: 1985, month: 12, day: 16, hour: 0, gender: 'female' as const };
+    for (const rc of rollingCases) {
+      const chartRes = await chartPOST(
+        makeJsonReq('http://localhost/api/chart', {
+          birthInfo: rollingBirth,
+          brightnessSchool: 'XD2',
+          leapMonthPolicy: 'split',
+          referenceDate: rc.referenceDate,
+          lang: 'ru',
+        }),
+      );
+      assert.equal(chartRes.status, 200);
+      const chartJson = (await chartRes.json()) as {
+        cacheKey: string;
+        entitlementKey: string;
+        forecastReferenceDate: string;
+        forecastReferenceYear: number;
+        freePeriodForecasts: PeriodForecast[];
+        lockedPeriodTeasers: Array<
+          LockedPeriodTeaser & {
+            monthlyBreakdown?: unknown;
+            keyMonths?: unknown;
+            cautionMonth?: unknown;
+          }
+        >;
+      };
+      assert.equal(chartJson.forecastReferenceDate, rc.referenceDate);
+      assert.equal(chartJson.forecastReferenceYear, rc.expectedYear);
+      assert.deepEqual(chartJson.freePeriodForecasts.map((p) => p.id), [...rc.expectedFree]);
+      assert.deepEqual(chartJson.lockedPeriodTeasers.map((t) => t.id), [...rc.expectedLocked]);
+      for (const fp of chartJson.freePeriodForecasts) {
+        assertValidPeriodMonthlyLayer(fp);
+      }
+      for (const lt of chartJson.lockedPeriodTeasers) {
+        assert.equal(lt.monthlyBreakdown, undefined);
+        assert.equal(lt.keyMonths, undefined);
+        assert.equal(lt.cautionMonth, undefined);
+      }
+
+      const token = signAccessToken(
+        { scope: 'interpret', targetKey: chartJson.entitlementKey, orderId: `rolling_${rc.referenceDate}` },
+        process.env.ACCESS_TOKEN_SECRET!,
+      );
+      const repPostRes = await reportPOST(
+        makeJsonReq(
+          'http://localhost/api/report',
+          { cacheKey: chartJson.cacheKey, referenceDate: rc.referenceDate, lang: 'ru' },
+          { Authorization: `Bearer ${token}` },
+        ),
+      );
+      assert.equal(repPostRes.status, 200);
+      const repPostJson = (await repPostRes.json()) as {
+        forecastReferenceDate: string;
+        forecastReferenceYear: number;
+        annualForecasts: AnnualYearForecast[];
+        periodForecasts: PeriodForecast[];
+      };
+      assert.equal(repPostJson.forecastReferenceDate, rc.referenceDate);
+      assert.equal(repPostJson.forecastReferenceYear, rc.expectedYear);
+      assert.deepEqual(repPostJson.annualForecasts.map((a) => a.year), [...rc.expectedAnnualYears]);
+      assert.deepEqual(repPostJson.periodForecasts.map((p) => p.id), [
+        ...rc.expectedFree,
+        ...rc.expectedLocked,
+      ]);
+      for (const fp of repPostJson.periodForecasts) {
+        assertValidPeriodMonthlyLayer(fp);
+      }
+
+      const repGetRes = await reportGET(
+        new Request(
+          `http://localhost/api/report?cacheKey=${encodeURIComponent(chartJson.cacheKey)}&referenceDate=${rc.referenceDate}&lang=ru`,
+          { method: 'GET', headers: { Authorization: `Bearer ${token}` } },
+        ),
+      );
+      assert.equal(repGetRes.status, 200);
+      const repGetJson = (await repGetRes.json()) as {
+        forecastReferenceDate: string;
+        periodForecasts: PeriodForecast[];
+      };
+      assert.equal(repGetJson.forecastReferenceDate, rc.referenceDate);
+      assert.deepEqual(repGetJson.periodForecasts.map((p) => p.id), [
+        ...rc.expectedFree,
+        ...rc.expectedLocked,
+      ]);
     }
 
     // 3) Strict seeded-only mode still blocks unseeded dates cleanly (hasStaticReport: false -> 404)

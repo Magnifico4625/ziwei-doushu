@@ -33,6 +33,7 @@ import {
   composeAllPeriodForecasts,
   ensureStaticDatasetReport,
   parseCanonicalNatalCacheKey,
+  resolveForecastAnchor,
   type AnnualYearForecast,
   type PeriodForecast,
 } from '@/lib/ziwei/report-composer';
@@ -81,6 +82,14 @@ async function handleReportRequest(
     return jsonError(req, 400, 'invalid_lang', 'INVALID_INPUT', langParsed.message, NO_STORE_HEADERS);
   }
   const lang = langParsed.value;
+  const refDateParsed = parseOptionalReferenceDate(rawBody.referenceDate);
+  if (!refDateParsed.ok) {
+    return jsonError(req, 400, 'invalid_reference_date', 'INVALID_INPUT', refDateParsed.message, NO_STORE_HEADERS);
+  }
+  const refYearParsed = parseOptionalReferenceYear(rawBody.referenceYear);
+  if (!refYearParsed.ok) {
+    return jsonError(req, 400, 'invalid_reference_year', 'INVALID_INPUT', refYearParsed.message, NO_STORE_HEADERS);
+  }
 
   let cacheKey: string;
   let entitlementKey: string;
@@ -120,14 +129,6 @@ async function handleReportRequest(
     const leapParsed = parseOptionalLeapMonthPolicy(rawBody.leapMonthPolicy);
     if (!leapParsed.ok) {
       return jsonError(req, 400, 'invalid_leap_month_policy', 'INVALID_INPUT', leapParsed.message, NO_STORE_HEADERS);
-    }
-    const refDateParsed = parseOptionalReferenceDate(rawBody.referenceDate);
-    if (!refDateParsed.ok) {
-      return jsonError(req, 400, 'invalid_reference_date', 'INVALID_INPUT', refDateParsed.message, NO_STORE_HEADERS);
-    }
-    const refYearParsed = parseOptionalReferenceYear(rawBody.referenceYear);
-    if (!refYearParsed.ok) {
-      return jsonError(req, 400, 'invalid_reference_year', 'INVALID_INPUT', refYearParsed.message, NO_STORE_HEADERS);
     }
 
     const genOpts: GenerateChartOptions = {
@@ -202,6 +203,7 @@ async function handleReportRequest(
     );
   }
 
+  const forecastAnchor = resolveForecastAnchor(refDateParsed.value, refYearParsed.value);
   let annualForecasts: AnnualYearForecast[] | undefined;
   let periodForecasts: PeriodForecast[] | undefined;
   let forecastChart = resolvedChart;
@@ -211,13 +213,18 @@ async function handleReportRequest(
       forecastChart = generateChart(parsedKey.birthInfo, {
         brightnessSchool: parsedKey.brightnessSchool,
         leapMonth: parsedKey.leapMonthPolicy,
-        referenceYear: 2026,
+        referenceDate: forecastAnchor.referenceDate,
+        referenceYear: forecastAnchor.year,
       });
     }
   }
   if (forecastChart) {
-    annualForecasts = composeAllAnnualForecasts(forecastChart, 2026);
-    periodForecasts = composeAllPeriodForecasts(forecastChart, 2026);
+    annualForecasts = composeAllAnnualForecasts(forecastChart, forecastAnchor.year);
+    periodForecasts = composeAllPeriodForecasts(
+      forecastChart,
+      forecastAnchor.year,
+      forecastAnchor.referenceDate,
+    );
   }
 
   return withCors(
@@ -232,6 +239,8 @@ async function handleReportRequest(
         lang: report.lang,
         brightnessSchool: report.brightnessSchool,
         leapMonthPolicy: report.leapMonthPolicy,
+        forecastReferenceDate: forecastAnchor.referenceDate,
+        forecastReferenceYear: forecastAnchor.year,
         meta: report.meta,
         sections: report.sections,
         ...(annualForecasts ? { annualForecasts } : {}),
@@ -251,8 +260,15 @@ export async function GET(req: Request): Promise<Response> {
   const rawBody: Record<string, unknown> = {};
   const cacheKey = url.searchParams.get('cacheKey');
   const lang = url.searchParams.get('lang');
+  const referenceDate = url.searchParams.get('referenceDate');
+  const referenceYearRaw = url.searchParams.get('referenceYear');
   if (cacheKey !== null) rawBody.cacheKey = cacheKey;
   if (lang !== null) rawBody.lang = lang;
+  if (referenceDate !== null) rawBody.referenceDate = referenceDate;
+  if (referenceYearRaw !== null) {
+    const trimmedYear = referenceYearRaw.trim();
+    rawBody.referenceYear = /^\d+$/.test(trimmedYear) ? Number(trimmedYear) : referenceYearRaw;
+  }
   return handleReportRequest(req, rawBody);
 }
 
