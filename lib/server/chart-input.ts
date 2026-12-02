@@ -22,8 +22,15 @@ import {
 } from '@/lib/ziwei/cities';
 import { isValidGregorianDate } from '@/lib/ziwei/gregorian-date';
 import { normalizeLang, type SupportedLang } from '@/lib/ziwei/i18n';
-import { formToBirthInfo } from '@/lib/ziwei/share';
-import type { LateZishiRule } from '@/lib/ziwei/true-solar-time';
+import { formToBirthInfo, resolveFormTrueSolarTime, resolveFormUtcOffsetMinutes } from '@/lib/ziwei/share';
+import {
+  formatTrueSolarClock,
+  formatUtcOffsetLabel,
+  isValidLongitude,
+  resolveZiweiDayOffset,
+  standardMeridianDegrees,
+  type LateZishiRule,
+} from '@/lib/ziwei/true-solar-time';
 import type { BirthFormState, BirthInfo, ZiweiChart } from '@/lib/ziwei/types';
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; message: string };
@@ -399,7 +406,14 @@ export function parseBirthForm(
   const rawCity = typeof raw.city === 'string' ? raw.city : '';
   const loc = resolveCityLocation(rawProvince, rawCity, lang);
 
-  const longitude = typeof raw.longitude === 'number' ? raw.longitude : (loc.longitude ?? 120);
+  const longitude =
+    typeof raw.longitude === 'number'
+      ? raw.longitude
+      : loc.longitude !== undefined
+        ? loc.longitude
+        : rawCity.trim().length > 0
+          ? Number.NaN
+          : 120;
   const hasExplicitUtcOffset =
     typeof raw.utcOffsetMinutes === 'number' || parsedTzAlias.value.utcOffsetMinutes !== undefined;
   const timeZone =
@@ -564,4 +578,94 @@ export function resolveChartInput(
 
 export function readChartRateLimitConfig(): number {
   return getServerConfig().chartRateLimitPerMin;
+}
+
+export interface TrueSolarTimeSummary {
+  applied: boolean;
+  cityMatched: boolean;
+  cityDisplay: string;
+  longitude?: number;
+  timeZone?: string;
+  utcOffsetMinutes: number;
+  utcOffsetLabel: string;
+  standardMeridian: number;
+  longitudeCorrectionMinutes: number;
+  equationOfTimeMinutes: number;
+  totalCorrectionMinutes: number;
+  clockTime?: string;
+  solarTime?: string;
+  dayOffset: number;
+  effectiveDayShift: number;
+  lateZiNextDay: boolean;
+  resolvedBranch: number;
+}
+
+export function computeFormTrueSolarSummary(
+  formRaw: unknown,
+  lang: SupportedLang,
+  fallbackZone: ParsedTzAlias = {},
+  lateZishi: LateZishiRule = 'next-day',
+): TrueSolarTimeSummary | undefined {
+  const parsed = parseBirthForm(formRaw, lang, fallbackZone);
+  if (!parsed.ok) return undefined;
+
+  const form = parsed.value;
+  const solar = resolveFormTrueSolarTime(form);
+  const resolvedLon = isValidLongitude(form.longitude) ? form.longitude : undefined;
+  const matchedCity =
+    form.province && form.city ? findCityInfo(form.province, form.city) : undefined;
+  const cityMatched = Boolean(matchedCity || resolvedLon !== undefined);
+  const cityDisplay = matchedCity
+    ? getCityDisplayName(matchedCity, lang)
+    : form.city.trim();
+
+  const utcOffsetMinutes = resolveFormUtcOffsetMinutes(form) ?? solar.utcOffsetMinutes;
+  const standardMeridian = standardMeridianDegrees(utcOffsetMinutes);
+  const ch = Number(form.clockHour) || 0;
+  const cm = Number(form.clockMinute) || 0;
+  const clockTime = `${String(ch).padStart(2, '0')}:${String(cm).padStart(2, '0')}`;
+
+  if (form.unknownTime) {
+    return {
+      applied: false,
+      cityMatched,
+      cityDisplay,
+      ...(resolvedLon !== undefined ? { longitude: resolvedLon } : {}),
+      ...(solar.timeZone ? { timeZone: solar.timeZone } : {}),
+      utcOffsetMinutes,
+      utcOffsetLabel: formatUtcOffsetLabel(utcOffsetMinutes),
+      standardMeridian,
+      longitudeCorrectionMinutes: 0,
+      equationOfTimeMinutes: 0,
+      totalCorrectionMinutes: 0,
+      dayOffset: 0,
+      effectiveDayShift: 0,
+      lateZiNextDay: false,
+      resolvedBranch: 0,
+    };
+  }
+
+  const effectiveDayShift = resolveZiweiDayOffset(solar, lateZishi);
+  const lateZiNextDay =
+    solar.branch === 0 && solar.normalizedMinutes >= 1380 && lateZishi === 'next-day';
+
+  return {
+    applied: solar.corrected,
+    cityMatched,
+    cityDisplay,
+    ...(resolvedLon !== undefined ? { longitude: resolvedLon } : {}),
+    ...(solar.timeZone ? { timeZone: solar.timeZone } : {}),
+    utcOffsetMinutes,
+    utcOffsetLabel: formatUtcOffsetLabel(utcOffsetMinutes),
+    standardMeridian,
+    longitudeCorrectionMinutes: Math.round(solar.longitudeCorrectionMinutes * 10) / 10,
+    equationOfTimeMinutes: Math.round(solar.equationOfTimeMinutes * 10) / 10,
+    totalCorrectionMinutes: Math.round(solar.totalCorrectionMinutes),
+    clockTime,
+    solarTime: formatTrueSolarClock(solar),
+    dayOffset: solar.dayOffset,
+    effectiveDayShift,
+    lateZiNextDay,
+    resolvedBranch: solar.branch,
+  };
 }

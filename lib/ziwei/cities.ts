@@ -1,4 +1,5 @@
 import type { SupportedLang } from './i18n';
+import { CIS_EXTRA_CITIES } from './cities-cis';
 
 export interface CityInfo {
   name: string;
@@ -803,12 +804,20 @@ const EXTRA_OVERSEAS_CITIES: readonly CityInfo[] = [
   { name: '里加', nameRu: 'Рига', nameEn: 'Riga', longitude: 24.11, utcOffsetMinutes: 120, timeZone: 'Europe/Riga' },
   { name: '阿姆斯特丹', nameRu: 'Амстердам', nameEn: 'Amsterdam', longitude: 4.9, utcOffsetMinutes: 60, timeZone: 'Europe/Amsterdam' },
   { name: '维也纳', nameRu: 'Вена', nameEn: 'Vienna', aliases: ['Wien'], longitude: 16.37, utcOffsetMinutes: 60, timeZone: 'Europe/Vienna' },
+  ...CIS_EXTRA_CITIES,
 ];
 
 export function findCityInfo(provinceName: string, cityName: string): CityInfo | undefined {
   if (!provinceName || !cityName) return undefined;
   const prov = PROVINCES.find((p) => p.name === provinceName);
-  return prov?.cities.find((c) => c.name === cityName);
+  const direct = prov?.cities.find((c) => c.name === cityName);
+  if (direct) return direct;
+  if (provinceName === '海外 / 国际') {
+    return EXTRA_OVERSEAS_CITIES.find(
+      (c) => c.name === cityName || c.nameRu === cityName || c.nameEn === cityName,
+    );
+  }
+  return undefined;
 }
 
 /**
@@ -927,4 +936,116 @@ export function findCityByQuery(
   }
 
   return undefined;
+}
+
+const DEFAULT_POPULAR_RU_CITIES: readonly string[] = [
+  'Москва',
+  'Санкт-Петербург',
+  'Новосибирск',
+  'Екатеринбург',
+  'Казань',
+  'Нижний Новгород',
+  'Красноярск',
+  'Челябинск',
+  'Самара',
+  'Уфа',
+  'Ростов-на-Дону',
+  'Омск',
+  'Краснодар',
+  'Воронеж',
+  'Пермь',
+  'Волгоград',
+  'Рязань',
+  'Минск',
+  'Алматы',
+  'Астана',
+  'Ташкент',
+];
+
+/**
+ * Поиск городов для автодополнения на сервере (`GET /api/cities`).
+ * Для `'ru'` приоритет у городов РФ, СНГ и международных с русским названием.
+ */
+export function searchCities(
+  query: string,
+  lang: SupportedLang = 'ru',
+  limit = 15,
+): CityInfo[] {
+  const safeLimit = Math.min(30, Math.max(1, Math.trunc(limit)));
+  const overseasPool: CityInfo[] = [];
+  const seenKeys = new Set<string>();
+
+  const overseasProv = PROVINCES.find((p) => p.name === '海外 / 国际');
+  if (overseasProv) {
+    for (const city of overseasProv.cities) {
+      if (!seenKeys.has(city.name)) {
+        seenKeys.add(city.name);
+        overseasPool.push(city);
+      }
+    }
+  }
+  for (const city of EXTRA_OVERSEAS_CITIES) {
+    if (!seenKeys.has(city.name)) {
+      seenKeys.add(city.name);
+      overseasPool.push(city);
+    }
+  }
+
+  const trimmed = typeof query === 'string' ? query.trim() : '';
+  if (!trimmed) {
+    const popular: CityInfo[] = [];
+    for (const ruName of DEFAULT_POPULAR_RU_CITIES) {
+      const found = overseasPool.find((c) => c.nameRu === ruName);
+      if (found) popular.push(found);
+      if (popular.length >= safeLimit) break;
+    }
+    if (popular.length < safeLimit) {
+      for (const c of overseasPool) {
+        if (!popular.includes(c)) popular.push(c);
+        if (popular.length >= safeLimit) break;
+      }
+    }
+    return popular;
+  }
+
+  const qNorm = normalizeCityQuery(trimmed);
+  const qStripped = stripCityAdminAffixes(qNorm);
+  const searchPool: CityInfo[] = [...overseasPool];
+  for (const prov of PROVINCES) {
+    if (prov.name === '海外 / 国际') continue;
+    for (const city of prov.cities) {
+      if (!seenKeys.has(city.name)) {
+        seenKeys.add(city.name);
+        searchPool.push(city);
+      }
+    }
+  }
+
+  const scored: Array<{ city: CityInfo; score: number }> = [];
+  for (const city of searchPool) {
+    const terms = collectCitySearchTerms(city, lang);
+    let best = 0;
+    for (const term of terms) {
+      const tNorm = normalizeCityQuery(term);
+      if (!tNorm) continue;
+      if (tNorm === qNorm || (qStripped && tNorm === qStripped)) {
+        best = Math.max(best, 3);
+      } else if (tNorm.startsWith(qStripped || qNorm)) {
+        best = Math.max(best, 2);
+      } else if (tNorm.includes(qStripped || qNorm)) {
+        best = Math.max(best, 1);
+      }
+    }
+    if (best > 0) {
+      const ruBonus = lang === 'ru' && city.nameRu ? 0.5 : 0;
+      scored.push({ city, score: best + ruBonus });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return getCityDisplayName(a.city, lang).localeCompare(getCityDisplayName(b.city, lang), 'ru');
+  });
+
+  return scored.slice(0, safeLimit).map((item) => item.city);
 }
