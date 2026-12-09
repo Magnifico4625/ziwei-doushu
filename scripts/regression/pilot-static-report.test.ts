@@ -23,6 +23,7 @@ import { generateDatasetChart } from '../../lib/ziwei/algorithm';
 import { getChartCacheKey, getChartEntitlementKey } from '../../lib/ziwei/chart-analyzer';
 import {
   composeEditorialDatasetReport,
+  getEditorialCatalogRu,
   type AnnualYearForecast,
   type LockedAnnualYearTeaser,
   type LockedPeriodTeaser,
@@ -492,6 +493,14 @@ async function main(): Promise<void> {
     }
     assert.ok(mottos.size > 6, `Expected >6 distinct sphere mottos across 12 chapters, got ${mottos.size}`);
     assert.equal(/онкологи|угроза смерти/i.test(v2Report.sections.health), false);
+
+    // 2d) Read-only Russian SEO catalog invariant check
+    const seoCatalog = getEditorialCatalogRu();
+    assert.equal(seoCatalog.stars.length, 14);
+    assert.equal(seoCatalog.combos.length, 24);
+    assert.equal(seoCatalog.palaces.length, 12);
+    assert.equal(seoCatalog.sihua.length, 4);
+    assert.equal(JSON.stringify(seoCatalog).match(CJK_RE), null);
 
     // 3) Strict seeded-only mode still blocks unseeded dates cleanly (hasStaticReport: false -> 404)
     process.env.PILOT_STRICT_SEEDED_ONLY = 'true';

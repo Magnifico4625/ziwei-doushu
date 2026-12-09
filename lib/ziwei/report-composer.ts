@@ -2494,3 +2494,193 @@ export function composeAllPeriodForecasts(
   );
 }
 
+// ═════════════════════════════════════════════════════════════════════════════
+// КАТАЛОГ ДЛЯ ПРОГРАММНОГО SEO/GEO (ТОЛЬКО РУССКИЕ ДАННЫЕ, ZERO-CJK)
+// ═════════════════════════════════════════════════════════════════════════════
+
+export interface EditorialCatalogStar {
+  slug: string;
+  name: string;
+  archetype: string;
+  coreLead: string;
+  deepEssence: string;
+  phrase: string;
+  riskNote: string;
+  brightness: {
+    peak: string;
+    balanced: string;
+    dim: string;
+  };
+  advice: {
+    amplify: string;
+    watchOut: string;
+    sphereMotto: Readonly<Record<string, string>>;
+  };
+  domains: Readonly<Record<DomainChapterKey, string>>;
+}
+
+export interface EditorialCatalogCombo {
+  starASlug: string;
+  starAName: string;
+  starBSlug: string;
+  starBName: string;
+  text: string;
+}
+
+export interface EditorialCatalogPalace {
+  offset: number;
+  chapterKey: DomainChapterKey;
+  slug: string;
+  title: string;
+  genitive: string;
+  shortSphere: string;
+  focusArea: string;
+  oppositeSlug: string;
+  trineSlugs: [string, string];
+}
+
+export interface EditorialCatalogSiHua {
+  code: 'lu' | 'quan' | 'ke' | 'ji';
+  title: string;
+  effect: string;
+  advice: string;
+}
+
+export interface EditorialCatalogRu {
+  stars: EditorialCatalogStar[];
+  combos: EditorialCatalogCombo[];
+  palaces: EditorialCatalogPalace[];
+  sihua: EditorialCatalogSiHua[];
+}
+
+const STAR_SEO_SLUGS: Readonly<Record<string, string>> = {
+  紫微: 'tszyvej',
+  天机: 'tyantszi',
+  太阳: 'tajyan',
+  武曲: 'utsyuj',
+  天同: 'tyantun',
+  廉贞: 'lyanchzhen',
+  天府: 'tyanfu',
+  太阴: 'tajin',
+  贪狼: 'tanlan',
+  巨门: 'tszyumen',
+  天相: 'tyansyan',
+  天梁: 'tyanlyan',
+  七杀: 'tsisha',
+  破军: 'potszyun',
+};
+
+const PALACE_SEO_SLUGS_BY_OFFSET: readonly string[] = [
+  'dvorets-sudby',
+  'dvorets-bratev',
+  'dvorets-braka',
+  'dvorets-detej',
+  'dvorets-bogatstva',
+  'dvorets-zdorovya',
+  'dvorets-peremen',
+  'dvorets-druzej',
+  'dvorets-karery',
+  'dvorets-doma',
+  'dvorets-duha',
+  'dvorets-roditelej',
+];
+
+/**
+ * Return read-only zero-CJK Russian editorial dictionary catalog for SEO/GEO page generation.
+ */
+export function getEditorialCatalogRu(): EditorialCatalogRu {
+  const stars: EditorialCatalogStar[] = Object.entries(MAJOR_PROFILES).map(([starKey, prof]) => {
+    const slug = STAR_SEO_SLUGS[starKey] ?? prof.name.toLowerCase();
+    const bright = STAR_BRIGHTNESS_NUANCES[starKey];
+    const action = STAR_ACTION_PROFILES[starKey];
+    const cleanDomains = {} as Record<DomainChapterKey, string>;
+    for (const [k, v] of Object.entries(prof.domains)) {
+      cleanDomains[k as DomainChapterKey] = stripAnyCjk(v);
+    }
+    const cleanMotto: Record<string, string> = {};
+    if (action?.sphereMotto) {
+      for (const [mk, mv] of Object.entries(action.sphereMotto)) {
+        if (mv) cleanMotto[mk] = stripAnyCjk(mv);
+      }
+    }
+    return {
+      slug,
+      name: stripAnyCjk(prof.name),
+      archetype: stripAnyCjk(prof.archetype),
+      coreLead: stripAnyCjk(prof.coreLead),
+      deepEssence: stripAnyCjk(prof.deepEssence),
+      phrase: stripAnyCjk(prof.phrase),
+      riskNote: stripAnyCjk(prof.riskNote),
+      brightness: {
+        peak: stripAnyCjk(bright?.peak ?? ''),
+        balanced: stripAnyCjk(bright?.balanced ?? ''),
+        dim: stripAnyCjk(bright?.dim ?? ''),
+      },
+      advice: {
+        amplify: stripAnyCjk(action?.amplify ?? ''),
+        watchOut: stripAnyCjk(action?.watchOut ?? ''),
+        sphereMotto: cleanMotto,
+      },
+      domains: cleanDomains,
+    };
+  });
+
+  const combos: EditorialCatalogCombo[] = [];
+  for (const [rawPair, rawText] of Object.entries(DUAL_COMBO_TEXTS)) {
+    const [aKey, bKey] = rawPair.split('+');
+    if (!aKey || !bKey) continue;
+    const profA = MAJOR_PROFILES[aKey];
+    const profB = MAJOR_PROFILES[bKey];
+    const slugA = STAR_SEO_SLUGS[aKey];
+    const slugB = STAR_SEO_SLUGS[bKey];
+    if (!profA || !profB || !slugA || !slugB) continue;
+    combos.push({
+      starASlug: slugA,
+      starAName: stripAnyCjk(`${profA.name} (${profA.archetype})`),
+      starBSlug: slugB,
+      starBName: stripAnyCjk(`${profB.name} (${profB.archetype})`),
+      text: stripAnyCjk(rawText),
+    });
+  }
+
+  const chapterKeys = Object.keys(CHAPTER_TO_OFFSET) as DomainChapterKey[];
+  const palaces: EditorialCatalogPalace[] = chapterKeys
+    .sort((a, b) => CHAPTER_TO_OFFSET[a] - CHAPTER_TO_OFFSET[b])
+    .map((chapterKey) => {
+      const offset = CHAPTER_TO_OFFSET[chapterKey];
+      const meta = DOMAIN_META[chapterKey];
+      const oppOffset = (offset + 6) % 12;
+      const t1Offset = (offset + 4) % 12;
+      const t2Offset = (offset + 8) % 12;
+      return {
+        offset,
+        chapterKey,
+        slug: PALACE_SEO_SLUGS_BY_OFFSET[offset] ?? chapterKey,
+        title: stripAnyCjk(meta.title),
+        genitive: stripAnyCjk(meta.genitive),
+        shortSphere: stripAnyCjk(PALACE_SHORT_SPHERE_BY_OFFSET[offset] ?? meta.genitive),
+        focusArea: stripAnyCjk(meta.focusArea),
+        oppositeSlug: PALACE_SEO_SLUGS_BY_OFFSET[oppOffset] ?? 'dvorets-sudby',
+        trineSlugs: [
+          PALACE_SEO_SLUGS_BY_OFFSET[t1Offset] ?? 'dvorets-sudby',
+          PALACE_SEO_SLUGS_BY_OFFSET[t2Offset] ?? 'dvorets-sudby',
+        ],
+      };
+    });
+
+  const sihuaMap: Array<{ key: SiHua; code: EditorialCatalogSiHua['code'] }> = [
+    { key: '禄', code: 'lu' },
+    { key: '权', code: 'quan' },
+    { key: '科', code: 'ke' },
+    { key: '忌', code: 'ji' },
+  ];
+  const sihua: EditorialCatalogSiHua[] = sihuaMap.map(({ key, code }) => ({
+    code,
+    title: stripAnyCjk(SIHUA_RU[key].title),
+    effect: stripAnyCjk(SIHUA_RU[key].effect),
+    advice: stripAnyCjk(SIHUA_DOMAIN_ADVICE[key]),
+  }));
+
+  return { stars, combos, palaces, sihua };
+}
+
